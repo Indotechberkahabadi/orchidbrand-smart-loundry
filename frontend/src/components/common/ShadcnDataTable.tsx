@@ -1,14 +1,14 @@
+import { addBusinessDays, businessDateKey } from "../../utils/businessDate";
 import React, { useState, useRef, useEffect } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   Search,
-  Calendar,
   SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Check,
-  ChevronDown,
 } from "lucide-react";
 import { DateFilterPreset } from "../../types";
 
@@ -28,9 +28,8 @@ interface ShadcnDataTableProps<T> {
   searchPlaceholder?: string;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  datePreset?: DateFilterPreset;
-  onDatePresetChange?: (preset: DateFilterPreset) => void;
   customFilters?: React.ReactNode;
+  paginationResetKey?: string;
   emptyMessage?: string;
   emptyContent?: React.ReactNode;
   initialPageSize?: number;
@@ -43,9 +42,8 @@ export function ShadcnDataTable<T>({
   searchPlaceholder = "Cari data...",
   searchQuery,
   onSearchChange,
-  datePreset = "all",
-  onDatePresetChange,
   customFilters,
+  paginationResetKey,
   emptyMessage = "Tidak ada data yang ditemukan",
   emptyContent,
   initialPageSize = 10,
@@ -56,26 +54,36 @@ export function ShadcnDataTable<T>({
   );
   const [isColMenuOpen, setIsColMenuOpen] = useState(false);
   const colMenuRef = useRef<HTMLDivElement>(null);
+  const prefersReducedMotion = useReducedMotion();
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(initialPageSize);
 
-  // Close column menu when clicking outside
+  // Close column menu when clicking outside or pressing Escape
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (colMenuRef.current && !colMenuRef.current.contains(event.target as Node)) {
         setIsColMenuOpen(false);
       }
     };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsColMenuOpen(false);
+      }
+    };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
   }, []);
 
-  // Reset to page 1 whenever search query or data length changes significantly
+  // Return to the first page when the search, filters, or result count changes.
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, datePreset, data.length]);
+  }, [searchQuery, data.length, paginationResetKey]);
 
   const toggleColumn = (id: string) => {
     setVisibleColumnIds((prev) => {
@@ -105,85 +113,78 @@ export function ShadcnDataTable<T>({
       {/* Table Toolbar */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-zinc-200 shadow-sm">
         {/* Left: Search Bar */}
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="relative flex-1 min-w-0 md:min-w-[220px]">
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={searchPlaceholder}
-            className="w-full pl-9 pr-3 py-1.5 text-xs bg-zinc-50 rounded-lg border border-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-900 focus:border-zinc-900 font-medium placeholder:text-zinc-400 transition"
+            className="w-full min-h-[44px] sm:min-h-[34px] pl-9 pr-3 py-1.5 text-xs bg-zinc-50 rounded-lg border border-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-900 focus:border-zinc-900 font-medium placeholder:text-zinc-400 transition"
           />
         </div>
 
-        {/* Right Controls: Filters, Date Presets, Column Visibility */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Custom Filters (e.g. status, payment, category) */}
+        {/* Right Controls: Filters & Column Visibility */}
+        <div className="flex flex-wrap items-center justify-between md:justify-end gap-2">
+          {/* Custom Filters (FilterPanel trigger, etc.) */}
           {customFilters}
 
-          {/* Date Presets Filter */}
-          {onDatePresetChange && (
-            <div className="relative flex items-center">
-              <div className="relative">
-                <select
-                  value={datePreset}
-                  onChange={(e) => onDatePresetChange(e.target.value as DateFilterPreset)}
-                  className="appearance-none pl-7 pr-8 py-1.5 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-zinc-900 transition"
-                >
-                  <option value="all">Semua Waktu</option>
-                  <option value="today">Hari Ini</option>
-                  <option value="this_week">Minggu Ini</option>
-                  <option value="this_month">Bulan Ini</option>
-                  <option value="this_year">Tahun Ini</option>
-                </select>
-                <Calendar className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            </div>
-          )}
-
-          {/* Column Visibility Dropdown */}
-          <div className="relative" ref={colMenuRef}>
+          {/* Column Visibility Menu */}
+          <div className="relative ml-auto md:ml-0" ref={colMenuRef}>
             <button
+              type="button"
               onClick={() => setIsColMenuOpen(!isColMenuOpen)}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-lg transition"
+              aria-expanded={isColMenuOpen}
+              aria-haspopup="menu"
+              className="flex min-h-[44px] sm:min-h-[34px] items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-lg transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
               title="Tampilkan/Sembunyikan Kolom"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-500" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
               <span>Kolom</span>
             </button>
 
-            {isColMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-48 bg-white border border-zinc-200 rounded-xl shadow-lg p-2 z-30 animate-in fade-in zoom-in-95 duration-100">
-                <div className="text-[11px] font-semibold text-zinc-400 px-2 py-1 uppercase tracking-wider">
-                  Visibilitas Kolom
-                </div>
-                <div className="space-y-1 max-h-56 overflow-y-auto mt-1">
-                  {columns.map((col) => {
-                    const isChecked = visibleColumnIds.includes(col.id);
-                    return (
-                      <button
-                        key={col.id}
-                        type="button"
-                        onClick={() => toggleColumn(col.id)}
-                        className="w-full flex items-center justify-between px-2 py-1.5 text-xs rounded-lg hover:bg-zinc-100 text-left text-zinc-700 transition"
-                      >
-                        <span className="truncate">{col.header}</span>
-                        <div
-                          className={`w-4 h-4 rounded border flex items-center justify-center transition ${
-                            isChecked
-                              ? "bg-blue-900 border-blue-900 text-white"
-                              : "border-zinc-300 bg-white"
-                          }`}
+            <AnimatePresence>
+              {isColMenuOpen && (
+                <motion.div
+                  role="menu"
+                  initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.97 }}
+                  animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                  exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.97 }}
+                  transition={{ duration: prefersReducedMotion ? 0.1 : 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  className="absolute right-0 mt-1.5 w-52 max-w-[calc(100vw-2rem)] origin-top-right bg-white border border-zinc-200 rounded-xl shadow-lg p-2 z-30"
+                >
+                  <div className="text-[11px] font-semibold text-zinc-500 px-2 py-1 uppercase tracking-wider">
+                    Visibilitas Kolom
+                  </div>
+                  <div className="space-y-1 max-h-60 overflow-y-auto mt-1">
+                    {columns.map((col) => {
+                      const isChecked = visibleColumnIds.includes(col.id);
+                      return (
+                        <button
+                          key={col.id}
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={isChecked}
+                          onClick={() => toggleColumn(col.id)}
+                          className="w-full min-h-[36px] flex items-center justify-between gap-2 px-2 py-1.5 text-xs rounded-lg hover:bg-zinc-100 text-left text-zinc-700 transition cursor-pointer"
                         >
-                          {isChecked && <Check className="w-3 h-3 stroke-[2.5]" />}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+                          <span className="truncate">{col.header}</span>
+                          <div
+                            className={`w-4 h-4 shrink-0 rounded border flex items-center justify-center transition ${
+                              isChecked
+                                ? "bg-blue-900 border-blue-900 text-white"
+                                : "border-zinc-300 bg-white"
+                            }`}
+                          >
+                            {isChecked && <Check className="w-3 h-3 stroke-[2.5]" aria-hidden="true" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </div>
@@ -324,37 +325,14 @@ export function ShadcnDataTable<T>({
  * Helper to filter records by DateFilterPreset
  */
 export function filterByDatePreset(dateString: string | undefined | null, preset: DateFilterPreset): boolean {
-  if (!dateString || preset === "all") return true;
-
-  const itemDate = new Date(dateString);
-  if (isNaN(itemDate.getTime())) return true;
-
-  const now = new Date();
-
-  if (preset === "today") {
-    return (
-      itemDate.getDate() === now.getDate() &&
-      itemDate.getMonth() === now.getMonth() &&
-      itemDate.getFullYear() === now.getFullYear()
-    );
-  }
-
-  if (preset === "this_week") {
-    // Current week (Monday to Sunday or last 7 days)
-    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return itemDate >= sevenDaysAgo && itemDate <= now;
-  }
-
-  if (preset === "this_month") {
-    return (
-      itemDate.getMonth() === now.getMonth() &&
-      itemDate.getFullYear() === now.getFullYear()
-    );
-  }
-
-  if (preset === "this_year") {
-    return itemDate.getFullYear() === now.getFullYear();
-  }
-
+  if (preset === "all") return true;
+  const date = dateString ? businessDateKey(dateString) : "";
+  if (!date) return false;
+  const today = businessDateKey();
+  if (preset === "today") return date === today;
+  if (preset === "this_week") return date >= addBusinessDays(today, -6) && date <= today;
+  if (preset === "this_month") return date.slice(0, 7) === today.slice(0, 7);
+  if (preset === "this_year") return date.slice(0, 4) === today.slice(0, 4);
   return true;
+
 }

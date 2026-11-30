@@ -1,4 +1,5 @@
 import { businessDateKey } from "../../utils/businessDate";
+import { orderCashRows } from "../../utils/orderCash";
 import React, { useState, useMemo } from "react";
 import { Plus, TrendingUp, TrendingDown, DollarSign, Trash2, Store, CheckCircle2, Calculator } from "lucide-react";
 import { CashflowStats, Expense, Order, DateFilterPreset, Role, Tenant } from "../../types";
@@ -8,6 +9,7 @@ import {
   filterByDatePreset,
 } from "../common/ShadcnDataTable";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
+import { FilterChoiceGroup, FilterPanel } from "../common/FilterPanel";
 import { formatCurrency, formatSignedCurrency } from "../../utils/formatUtils";
 import { ShiftHistorySection } from "./ShiftHistorySection";
 
@@ -59,22 +61,10 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
 
   // Gabungkan Pemasukan dari Order dan Pencatatan Kas Manual
   const unifiedTransactions = useMemo<CashflowItem[]>(() => {
-    // 1. Pemasukan otomatis dari order selesai atau lunas
-    const orderItems: CashflowItem[] = orders
-      .filter(
-        (o) => (o.paymentStatus === "paid" || o.status === "completed") && o.status !== "cancelled"
-      )
-      .map((ord) => ({
-        id: `ord-${ord.id}`,
-        source: "order",
-        type: "income",
-        date: businessDateKey(ord.paidAt || ord.completedAt || ord.createdAt),
-        tenantId: ord.tenantId,
-        category: ord.status === "completed" ? "Laundry Selesai" : "Pelunasan Cucian",
-        notes: `${ord.invoiceNo} • ${ord.customer?.name || "Pelanggan"} (${ord.serviceType})`,
-        amount: ord.totalAmount,
-        isCompletedOrder: ord.status === "completed",
-      }));
+    const orderItems: CashflowItem[] = orderCashRows(orders).map(entry => ({
+      ...entry,
+      source: "order",
+    }));
 
     // 2. Transaksi manual dari tabel expenses (bisa income atau expense)
     const manualItems: CashflowItem[] = expenses.map((exp) => ({
@@ -236,16 +226,16 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
   const dynamicIncome = useMemo(
     () =>
       unifiedTransactions
-        .filter((t) => (tenantFilter === "all" || t.tenantId === tenantFilter) && t.type === "income")
+        .filter((t) => (tenantFilter === "all" || t.tenantId === tenantFilter) && t.type === "income" && filterByDatePreset(t.date, datePreset))
         .reduce((sum, t) => sum + t.amount, 0),
-    [unifiedTransactions, tenantFilter]
+    [unifiedTransactions, tenantFilter, datePreset]
   );
   const dynamicExpense = useMemo(
     () =>
       unifiedTransactions
-        .filter((t) => (tenantFilter === "all" || t.tenantId === tenantFilter) && t.type === "expense")
+        .filter((t) => (tenantFilter === "all" || t.tenantId === tenantFilter) && t.type === "expense" && filterByDatePreset(t.date, datePreset))
         .reduce((sum, t) => sum + t.amount, 0),
-    [unifiedTransactions, tenantFilter]
+    [unifiedTransactions, tenantFilter, datePreset]
   );
   const dynamicNetProfit = dynamicIncome - dynamicExpense;
 
@@ -291,11 +281,11 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
 
       {/* Sub-view switcher (Tampil jika superadmin atau fitur shift aktif) */}
       {(isSuperAdmin || enableCashierShift !== false) && (
-        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 w-fit">
+        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 w-fit max-w-full overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setActiveSubView("transactions")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer shrink-0 ${
               activeSubView === "transactions"
                 ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/60"
                 : "text-zinc-600 hover:text-zinc-900"
@@ -306,7 +296,7 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
           <button
             type="button"
             onClick={() => setActiveSubView("shifts")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
               activeSubView === "shifts"
                 ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/60"
                 : "text-zinc-600 hover:text-zinc-900"
@@ -333,7 +323,7 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
                 </div>
               </div>
               <div className="text-xl sm:text-2xl font-bold text-emerald-950 mt-2.5 tracking-tight">
-                Rp {(isSuperAdmin ? dynamicIncome : stats.totalIncome).toLocaleString("id-ID")}
+                Rp {dynamicIncome.toLocaleString("id-ID")}
               </div>
               <p className="text-[11px] text-emerald-700/90 font-medium mt-1 truncate">
                 Belum tertagih: Rp {stats.pendingPaymentAmount.toLocaleString("id-ID")}
@@ -349,7 +339,7 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
                 </div>
               </div>
               <div className="text-xl sm:text-2xl font-bold text-rose-950 mt-2.5 tracking-tight">
-                Rp {(isSuperAdmin ? dynamicExpense : stats.totalExpense).toLocaleString("id-ID")}
+                Rp {dynamicExpense.toLocaleString("id-ID")}
               </div>
               <p className="text-[11px] text-rose-700/90 font-medium mt-1 truncate">Total beban operasional</p>
             </div>
@@ -363,7 +353,7 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
                 </div>
               </div>
               <div className="text-xl sm:text-2xl font-bold text-zinc-900 mt-2.5 tracking-tight">
-                {formatCurrency(isSuperAdmin ? dynamicNetProfit : stats.netProfit)}
+                {formatCurrency(dynamicNetProfit)}
               </div>
               <p className="text-[11px] text-blue-700 font-medium mt-1 truncate">Pemasukan dikurangi pengeluaran</p>
             </div>
@@ -383,75 +373,92 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
           searchPlaceholder="Cari transaksi..."
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          datePreset={datePreset}
-          onDatePresetChange={setDatePreset}
+          paginationResetKey={JSON.stringify({
+            datePreset,
+            typeFilter,
+            categoryFilter,
+            tenantFilter,
+          })}
           customFilters={
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Type Filter */}
-              <div className="flex items-center p-0.5 bg-zinc-100 rounded-lg border border-zinc-200">
-                <button
-                  type="button"
-                  onClick={() => setTypeFilter("all")}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition cursor-pointer ${
-                    typeFilter === "all"
-                      ? "bg-white text-zinc-900 shadow-xs"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  Semua
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTypeFilter("income")}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition cursor-pointer ${
-                    typeFilter === "income"
-                      ? "bg-white text-emerald-700 shadow-xs"
-                      : "text-zinc-600 hover:text-emerald-700"
-                  }`}
-                >
-                  Pemasukan
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTypeFilter("expense")}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition cursor-pointer ${
-                    typeFilter === "expense"
-                      ? "bg-white text-rose-700 shadow-xs"
-                      : "text-zinc-600 hover:text-rose-700"
-                  }`}
-                >
-                  Pengeluaran
-                </button>
+            <FilterPanel
+              title="Filter arus kas"
+              activeCount={
+                [
+                  datePreset !== "all",
+                  typeFilter !== "all",
+                  categoryFilter !== "all",
+                  isSuperAdmin && tenants.length > 0 && tenantFilter !== "all",
+                ].filter(Boolean).length
+              }
+              onReset={() => {
+                setDatePreset("all");
+                setTypeFilter("all");
+                setCategoryFilter("all");
+                setTenantFilter("all");
+              }}
+            >
+              <FilterChoiceGroup
+                legend="Periode"
+                type="radio"
+                options={[
+                  { value: "all", label: "Semua waktu" },
+                  { value: "today", label: "Hari ini" },
+                  { value: "this_week", label: "Minggu ini" },
+                  { value: "this_month", label: "Bulan ini" },
+                  { value: "this_year", label: "Tahun ini" },
+                ]}
+                selected={[datePreset]}
+                onChange={(val) => setDatePreset(val as DateFilterPreset)}
+                columns="grid-cols-2 sm:grid-cols-3"
+              />
+
+              <div className="border-t border-zinc-200 pt-4">
+                <FilterChoiceGroup
+                  legend="Jenis transaksi"
+                  type="radio"
+                  options={[
+                    { value: "all", label: "Semua jenis" },
+                    { value: "income", label: "Pemasukan" },
+                    { value: "expense", label: "Pengeluaran" },
+                  ]}
+                  selected={[typeFilter]}
+                  onChange={(val) => setTypeFilter(val as "all" | "income" | "expense")}
+                  columns="grid-cols-3"
+                />
               </div>
 
-              {isSuperAdmin && tenants.length > 0 && (
-                <select
-                  value={tenantFilter}
-                  onChange={(e) => setTenantFilter(e.target.value)}
-                  className="py-1.5 px-2.5 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-zinc-900 transition"
-                >
-                  <option value="all">Semua Cabang</option>
-                  {tenants.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.outletName}
-                    </option>
-                  ))}
-                </select>
+              {categories.length > 0 && (
+                <div className="border-t border-zinc-200 pt-4">
+                  <FilterChoiceGroup
+                    legend="Kategori"
+                    type="radio"
+                    options={[
+                      { value: "all", label: "Semua kategori" },
+                      ...categories.map((cat) => ({ value: cat, label: cat })),
+                    ]}
+                    selected={[categoryFilter]}
+                    onChange={(val) => setCategoryFilter(val)}
+                    columns="grid-cols-1 sm:grid-cols-2"
+                  />
+                </div>
               )}
 
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="py-1.5 px-2.5 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-zinc-900 transition"
-              >
-                <option value="all">Semua Kategori</option>
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
+              {isSuperAdmin && tenants.length > 0 && (
+                <div className="border-t border-zinc-200 pt-4">
+                  <FilterChoiceGroup
+                    legend="Cabang"
+                    type="radio"
+                    options={[
+                      { value: "all", label: "Semua cabang" },
+                      ...tenants.map((t) => ({ value: t.id, label: t.outletName })),
+                    ]}
+                    selected={[tenantFilter]}
+                    onChange={(val) => setTenantFilter(val)}
+                    columns="grid-cols-1 sm:grid-cols-2"
+                  />
+                </div>
+              )}
+            </FilterPanel>
           }
           emptyMessage="Belum ada transaksi arus kas."
           emptyContent={

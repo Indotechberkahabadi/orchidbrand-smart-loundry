@@ -3,6 +3,7 @@ import { Order, Expense, Tenant, Customer, Role } from "../../types";
 import { useReportData } from "./reports/useReportData";
 import { OfficialReportDocument } from "./reports/OfficialReportDocument";
 import { ReportFilters } from "./reports/ReportFilters";
+import { CashMovementTable } from "./reports/CashMovementTable";
 import { ReportMetricsCards } from "./reports/ReportMetricsCards";
 import { ReportAnalyticsPanels } from "./reports/ReportAnalyticsPanels";
 import { ReportLedgerTable } from "./reports/ReportLedgerTable";
@@ -57,6 +58,7 @@ const TenantStoreReport: React.FC<ReportsTabProps> = ({
     dateRange,
     filteredOrders,
     filteredExpenses,
+    cashMovements,
     metrics,
     serviceBreakdown,
     expenseBreakdown,
@@ -173,11 +175,11 @@ const TenantStoreReport: React.FC<ReportsTabProps> = ({
         />
 
         {/* Sub-tab Navigation: Rekap Keuangan vs Kesehatan Bisnis */}
-        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 w-fit">
+        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 w-fit max-w-full overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setActiveSubTab("recap")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
               activeSubTab === "recap"
                 ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/60"
                 : "text-zinc-600 hover:text-zinc-900"
@@ -189,7 +191,7 @@ const TenantStoreReport: React.FC<ReportsTabProps> = ({
           <button
             type="button"
             onClick={() => setActiveSubTab("health")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
               activeSubTab === "health"
                 ? "bg-white text-emerald-800 shadow-2xs border border-zinc-200/60 font-bold"
                 : "text-zinc-600 hover:text-zinc-900"
@@ -214,10 +216,11 @@ const TenantStoreReport: React.FC<ReportsTabProps> = ({
         ) : (
           <>
             {/* Executive Financial Metrics (5 Cards) */}
-            <ReportMetricsCards
-              metrics={metrics}
-              expenseCount={filteredExpenses.length}
-            />
+            <ReportMetricsCards metrics={metrics} />
+            <details className="rounded-xl border border-zinc-200 bg-white p-4">
+              <summary className="cursor-pointer text-sm font-semibold">Detail arus kas</summary>
+              <CashMovementTable rows={cashMovements} />
+            </details>
 
             {/* Two Column Analytic Panels: Services & Expenses */}
             <ReportAnalyticsPanels
@@ -265,6 +268,7 @@ const TenantStoreReport: React.FC<ReportsTabProps> = ({
           metrics={metrics}
           serviceBreakdown={serviceBreakdown}
           filteredOrders={filteredOrders}
+          cashMovements={cashMovements}
           tenants={tenants}
         />
       </PrintPreviewModal>
@@ -277,6 +281,7 @@ const TenantStoreReport: React.FC<ReportsTabProps> = ({
           metrics={metrics}
           serviceBreakdown={serviceBreakdown}
           filteredOrders={filteredOrders}
+          cashMovements={cashMovements}
           tenants={tenants}
         />
       </div>

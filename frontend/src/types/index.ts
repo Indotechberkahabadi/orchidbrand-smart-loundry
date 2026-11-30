@@ -18,7 +18,7 @@ export type OrderStatus =
   | "pending"
   | "washing"
   | "drying_ironing";
-export type PaymentStatus = "paid" | "unpaid";
+export type PaymentStatus = "paid" | "unpaid" | "refunded";
 export type PaymentMethod = "cash" | "qris" | "transfer" | "ewallet" | string;
 
 export interface OrderItem {
@@ -31,8 +31,21 @@ export interface OrderItem {
   notes?: string;
 }
 
+export interface OrderCashEntry {
+  id: string;
+  kind: "receipt" | "refund";
+  method: "cash" | "qris" | "transfer" | "ewallet";
+  amount: number;
+  occurredAt: string;
+  shiftId: string | null;
+}
+
 export interface Order {
   paidAt?: string | null;
+  cashEntries?: OrderCashEntry[];
+  paymentNeedsReview?: boolean;
+  replacesOrderId?: string | null;
+  replacementOrderId?: string | null;
   id: string;
   tenantId: string;
   customerId?: string;

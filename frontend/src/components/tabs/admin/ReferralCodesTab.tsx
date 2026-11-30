@@ -22,6 +22,7 @@ import { ReferralCodeFormModal } from "./ReferralCodeFormModal";
 import { ReferralCodeShareBox } from "./ReferralCodeShareBox";
 import { ReferralCodeTenantActivationList } from "./ReferralCodeTenantActivationList";
 import { ModalWrapper } from "../../common/ModalWrapper";
+import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 
 interface ReferralCodesTabProps {
   currentUser?: User;
@@ -258,62 +259,67 @@ export const ReferralCodesTab: React.FC<ReferralCodesTabProps> = ({ currentUser,
       </div>
 
       {/* Filter & Search */}
-      <div className="flex flex-col sm:flex-row items-start justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
+        <div className="relative flex-1 sm:max-w-xs">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari kode, nama, atau pemilik..."
-            className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3.5 py-2 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[44px] sm:min-h-[36px] bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3.5 py-2 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Filter Status */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-slate-400 font-medium whitespace-nowrap">Status:</span>
-            <select
-              value={filterActive}
-              onChange={(e) => setFilterActive(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              <option value="all">Semua</option>
-              <option value="active">Aktif</option>
-              <option value="inactive">Nonaktif</option>
-            </select>
-          </div>
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+          <span className="text-[11px] font-medium text-slate-500">
+            {filteredCodes.length} kode
+          </span>
 
-          {/* Filter Marketing Member */}
-          {isSuperadmin && profiles.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs text-slate-400 font-medium whitespace-nowrap">Pemilik:</span>
-              <select
-                value={filterMarketing}
-                onChange={(e) => setFilterMarketing(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 max-w-[180px]"
-              >
-                <option value="all">Semua Anggota</option>
-                <option value="">Tanpa Pemilik</option>
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.userName || p.userEmail || p.id}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          <FilterPanel
+            title="Filter kode referral"
+            activeCount={[
+              filterActive !== "all",
+              isSuperadmin && profiles.length > 0 && filterMarketing !== "all",
+            ].filter(Boolean).length}
+            onReset={() => {
+              setFilterActive("all");
+              setFilterMarketing("all");
+            }}
+          >
+            <FilterChoiceGroup
+              legend="Status kode"
+              type="radio"
+              options={[
+                { value: "all", label: "Semua status" },
+                { value: "active", label: "Aktif" },
+                { value: "inactive", label: "Nonaktif" },
+              ]}
+              selected={[filterActive]}
+              onChange={(val) => setFilterActive(val)}
+              columns="grid-cols-3"
+            />
 
-          {/* Reset filter */}
-          {(filterMarketing !== "all" || filterActive !== "all" || search) && (
-            <button
-              onClick={() => { setFilterMarketing("all"); setFilterActive("all"); setSearch(""); }}
-              className="text-xs text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
-            >
-              Reset
-            </button>
-          )}
+            {isSuperadmin && profiles.length > 0 && (
+              <div className="border-t border-zinc-200 pt-4">
+                <FilterChoiceGroup
+                  legend="Pemilik marketing"
+                  type="radio"
+                  options={[
+                    { value: "all", label: "Semua anggota" },
+                    { value: "", label: "Tanpa pemilik" },
+                    ...profiles.map((p) => ({
+                      value: p.id,
+                      label: p.userName || p.userEmail || p.id,
+                    })),
+                  ]}
+                  selected={[filterMarketing]}
+                  onChange={(val) => setFilterMarketing(val)}
+                  columns="grid-cols-1 sm:grid-cols-2"
+                />
+              </div>
+            )}
+          </FilterPanel>
         </div>
       </div>
 

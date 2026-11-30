@@ -2,6 +2,7 @@ import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrateProductionV1 } from "./productionMigration";
 import { migrateInvoiceLifecycle } from "./invoiceLifecycleMigration";
+import { migrateOrderCash } from "./orderCashMigration";
 import * as schema from "./schema";
 
 const connectionString = process.env.DATABASE_URL;
@@ -570,6 +571,7 @@ export async function initPostgresTables() {
 
     await migrateProductionV1(client);
     await migrateInvoiceLifecycle(client);
+    await migrateOrderCash(client);
     console.log("✅ PostgreSQL tables verified/initialized successfully (including v2.0 modules)");
   } catch (err: any) {
     console.error("PostgreSQL initialization failed");

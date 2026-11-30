@@ -79,22 +79,27 @@ export async function askLaundryAssistant(options: ChatOptions): Promise<AIRespo
     };
   }
 
-  // Arbitrary message/history and named records stay local. Cloud receives only a fixed intent and numeric aggregates.
+  // Knowledge base & agregat anonim diproses oleh LLM terlebih dahulu (PII tetap disanitasi)
   await reserveAiRequest(user.userId, tenantId);
-  const cloud = buildCloudInput(message, context, userRole);
+  const cloud = buildCloudInput(message, context, userRole, history);
   const systemPrompt = cloud.systemPrompt;
   let lastError: Error | null = null;
 
-  // 1. Provider Utama: Aivene AI Gateway (Hosted DeepSeek v4.1 Flash & GLM 5.3 Flash chain)
+  const restoreLocalOutletLabel = (reply: string) =>
+    context.outletName && userRole !== "superadmin"
+      ? reply.replace(/\[OUTLET\]/g, context.outletName)
+      : reply;
+
+  // 1. Provider Utama: Aivene AI Gateway (GLM 5.3 Flash -> DeepSeek v4.1 Flash -> GLM 5.3 -> DeepSeek 1017)
   if (aiveneApiKey) {
     try {
       const { text, modelName } = await callAiveneWithFallback(
         aiveneApiKey,
         systemPrompt,
         cloud.message,
-        []
+        cloud.history
       );
-      const sanitizedReply = sanitizeResponseForRole(text, userRole);
+      const sanitizedReply = restoreLocalOutletLabel(sanitizeResponseForRole(text, userRole));
       return {
         reply: sanitizedReply,
         model: modelName,
@@ -112,16 +117,16 @@ export async function askLaundryAssistant(options: ChatOptions): Promise<AIRespo
     }
   }
 
-  // 2. Fallback 1: Google Gemini Resmi (@google/genai Interactions API & generateContent)
+  // 2. Provider Kedua: Google Gemini Resmi
   if (geminiApiKey) {
     try {
       const { text, modelName } = await callGoogleGemini(
         geminiApiKey,
         systemPrompt,
         cloud.message,
-        []
+        cloud.history
       );
-      const sanitizedReply = sanitizeResponseForRole(text, userRole);
+      const sanitizedReply = restoreLocalOutletLabel(sanitizeResponseForRole(text, userRole));
       return {
         reply: sanitizedReply,
         model: modelName,
@@ -139,7 +144,7 @@ export async function askLaundryAssistant(options: ChatOptions): Promise<AIRespo
     }
   }
 
-  // 3. Fallback terakhir: Mesin pengetahuan lokal offline
+  // 3. Fallback darurat hanya jika seluruh provider LLM gagal dihubungi
   console.error("[AI Assistant] Seluruh provider AI cloud gagal:", lastError?.message);
   const localReply = generateLocalFallbackReply(message, context, userRole);
   return {

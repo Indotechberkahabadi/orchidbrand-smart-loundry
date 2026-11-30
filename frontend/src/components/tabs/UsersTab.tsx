@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { User as UserType, Role, Tenant } from "../../types";
 import { checkUserActiveStatus } from "../../utils/subscriptionUtils";
+import { FilterChoiceGroup, FilterPanel } from "../common/FilterPanel";
 import { UserDetailModal } from "../modals/UserDetailModal";
 import { ExtendSubscriptionModal } from "../modals/ExtendSubscriptionModal";
 import { ResetPasswordModal } from "../modals/ResetPasswordModal";
@@ -208,7 +209,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({
       {/* Table */}
       <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden">
         {/* Toolbar */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-3 border-b border-zinc-100 bg-zinc-50/50">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 p-3 border-b border-zinc-100 bg-zinc-50/50">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -219,36 +220,59 @@ export const UsersTab: React.FC<UsersTabProps> = ({
                 setSearchQuery(e.target.value);
                 setPage(1);
               }}
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-white rounded-lg border border-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-900 focus:border-zinc-900 placeholder:text-zinc-400 transition"
+              className="w-full min-h-[44px] sm:min-h-[34px] pl-9 pr-3 py-1.5 text-xs bg-white rounded-lg border border-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-900 focus:border-zinc-900 placeholder:text-zinc-400 transition"
             />
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <select
-              value={roleFilter}
-              onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}
-              className="py-1.5 px-2.5 text-xs font-medium bg-white border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer focus:border-zinc-900 transition"
+          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+            <span className="text-[11px] text-zinc-500 font-medium">
+              {filteredUsers.length} pengguna
+            </span>
+            <FilterPanel
+              title="Filter pengguna"
+              activeCount={[roleFilter !== "all", statusFilter !== "all"].filter(Boolean).length}
+              onReset={() => {
+                setRoleFilter("all");
+                setStatusFilter("all");
+                setPage(1);
+              }}
             >
-              <option value="all">Semua Peran</option>
-              <option value="superadmin">Super Admin</option>
-              <option value="tenant_owner">Tenant Owner</option>
-              <option value="staff">Kasir / Staff</option>
-              <option value="marketing">Tim Marketing</option>
-            </select>
-            <select
-              value={statusFilter}
-              onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
-              className="py-1.5 px-2.5 text-xs font-medium bg-white border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer focus:border-zinc-900 transition"
-            >
-              <option value="all">Semua Status</option>
-              <option value="active">Aktif</option>
-              <option value="expiring_soon">Segera Habis</option>
-              <option value="expired">Kedaluwarsa</option>
-              <option value="inactive">Nonaktif</option>
-            </select>
+              <FilterChoiceGroup
+                legend="Peran"
+                type="radio"
+                options={[
+                  { value: "all", label: "Semua peran" },
+                  { value: "superadmin", label: "Super Admin" },
+                  { value: "tenant_owner", label: "Tenant Owner" },
+                  { value: "staff", label: "Kasir / Staff" },
+                  { value: "marketing", label: "Tim Marketing" },
+                ]}
+                selected={[roleFilter]}
+                onChange={(val) => {
+                  setRoleFilter(val);
+                  setPage(1);
+                }}
+              />
+
+              <div className="border-t border-zinc-200 pt-4">
+                <FilterChoiceGroup
+                  legend="Status akun"
+                  type="radio"
+                  options={[
+                    { value: "all", label: "Semua status" },
+                    { value: "active", label: "Aktif" },
+                    { value: "expiring_soon", label: "Segera habis" },
+                    { value: "expired", label: "Kedaluwarsa" },
+                    { value: "inactive", label: "Nonaktif" },
+                  ]}
+                  selected={[statusFilter]}
+                  onChange={(val) => {
+                    setStatusFilter(val);
+                    setPage(1);
+                  }}
+                />
+              </div>
+            </FilterPanel>
           </div>
-          <span className="text-[11px] text-zinc-400 shrink-0 self-center">
-            {filteredUsers.length} pengguna
-          </span>
         </div>
 
         {/* Table scroll wrapper */}

@@ -1,42 +1,32 @@
-import { describe, it, expect, afterAll } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { Hono } from "hono";
 import signupRoutes from "./signup";
-import { signToken } from "../middleware/auth";
-import { db } from "../db/index";
-import { users, tenants, signupRequests, services, waNumbers, subscriptionEvents, referralEvents } from "../db/schema";
-import { eq } from "drizzle-orm";
 import { MARKETING_SEEDS } from "../db/seedMarketingUsers";
+import { cleanupTestEntities, ensureTestBaseline, sessionHeaders } from "../test/testAuth";
 
 describe("signup routes integration tests", () => {
   const app = new Hono();
   app.route("/api/signup", signupRoutes);
 
-  let adminToken: string;
+  let adminHeaders: Record<string, string>;
   let createdEmail: string;
   let createdTenantId: string;
   let createdUserId: string;
 
+  beforeAll(async () => {
+    await ensureTestBaseline();
+  }, 30000);
+
   afterAll(async () => {
-    if (createdTenantId) {
-      await db.delete(subscriptionEvents).where(eq(subscriptionEvents.tenantId, createdTenantId));
-      await db.delete(referralEvents).where(eq(referralEvents.tenantId, createdTenantId));
-      await db.delete(waNumbers).where(eq(waNumbers.tenantId, createdTenantId));
-      await db.delete(services).where(eq(services.tenantId, createdTenantId));
-      await db.delete(signupRequests).where(eq(signupRequests.createdTenantId, createdTenantId));
-      await db.delete(tenants).where(eq(tenants.id, createdTenantId));
-    }
-    if (createdUserId) {
-      await db.delete(users).where(eq(users.id, createdUserId));
-    }
+    await cleanupTestEntities({
+      tenantIds: createdTenantId ? [createdTenantId] : [],
+      userIds: createdUserId ? [createdUserId] : [],
+    });
   });
 
   it("siapkan token admin untuk pengujian rute manajerial", async () => {
-    adminToken = await signToken({
-      userId: "user-admin-01",
-      role: "superadmin",
-      tenantId: null,
-    });
-    expect(adminToken).toBeDefined();
+    adminHeaders = await sessionHeaders("user-admin-01");
+    expect(adminHeaders.Cookie).toBeDefined();
   });
 
   it("GET /api/signup/check-email - memeriksa ketersediaan email", async () => {
@@ -88,9 +78,7 @@ describe("signup routes integration tests", () => {
 
   it("GET /api/signup/requests - superadmin dapat melihat daftar riwayat pendaftaran", async () => {
     const res = await app.request("/api/signup/requests", {
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);

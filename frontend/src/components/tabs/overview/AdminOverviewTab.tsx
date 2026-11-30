@@ -15,13 +15,12 @@ import {
   Eye,
   BarChart3,
   Calendar,
-  Filter,
   Layers,
   ArrowUpDown,
-  RotateCcw,
   X,
 } from "lucide-react";
 import WhatsAppIcon from "../../common/WhatsAppIcon";
+import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 import { CashflowStats, Order, Tenant, User, TabType, SubscriptionInvoice } from "../../../types";
 import { api } from "../../../utils/api";
 import { DonutChart, BarChart, AreaLineChart, HorizontalBarList } from "../../common/Charts";
@@ -226,67 +225,64 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
       </div>
 
       {/* Modern Dashboard Filter Toolbar */}
-      <div className="bg-white rounded-2xl border border-zinc-200/90 p-3 sm:p-3.5 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        {/* Left: Time Period Filter Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
-          <div className="flex items-center gap-1.5 mr-2 text-xs font-bold text-zinc-500 shrink-0">
-            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Periode:</span>
-          </div>
-          {PERIOD_OPTIONS.map((opt) => {
-            const isSelected = selectedPeriod === opt.value;
-            return (
-              <button
-                key={opt.value}
-                onClick={() => setSelectedPeriod(opt.value)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 ${
-                  isSelected
-                    ? "bg-blue-700 text-white shadow-xs font-bold"
-                    : "bg-zinc-100/80 hover:bg-zinc-200/70 text-zinc-700 hover:text-zinc-900"
-                }`}
-              >
-                {opt.shortLabel}
-              </button>
-            );
-          })}
+      <div className="bg-white rounded-2xl border border-zinc-200/90 p-3 sm:p-3.5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Left: Active Period & Outlet Summary */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-50 border border-zinc-200 px-2.5 py-1 font-semibold text-zinc-800">
+            <Calendar className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+            <span>{networkTrend.periodLabel}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50/70 border border-blue-200/80 px-2.5 py-1 font-semibold text-blue-900">
+            <Building2 className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+            <span>
+              {selectedTenantObj
+                ? selectedTenantObj.outletName
+                : `Semua Cabang Toko (${tenants.length})`}
+            </span>
+          </span>
+          <span className="text-[11px] font-medium text-zinc-500">
+            {networkTrend.dateRangeText}
+          </span>
         </div>
 
-        {/* Right: Outlet / Cabang Dropdown Filter */}
-        <div className="flex items-center gap-2 self-start md:self-auto shrink-0 flex-wrap">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-600 bg-zinc-50 border border-zinc-200 rounded-xl px-2.5 py-1">
-            <Filter className="w-3.5 h-3.5 text-zinc-400" />
-            <select
-              value={selectedTenantFilter}
-              onChange={(e) => setSelectedTenantFilter(e.target.value)}
-              className="bg-transparent text-xs font-bold text-zinc-800 outline-none cursor-pointer pr-1"
-            >
-              <option value="all">🏢 Semua Cabang Toko ({tenants.length})</option>
-              {tenants.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.outletName}
-                </option>
-              ))}
-            </select>
-          </div>
+        {/* Right: Filter Panel Trigger */}
+        <div className="flex items-center justify-end shrink-0">
+          <FilterPanel
+            title="Filter dashboard"
+            activeCount={
+              [selectedPeriod !== "7d", selectedTenantFilter !== "all"].filter(Boolean).length
+            }
+            onReset={() => {
+              setSelectedPeriod("7d");
+              setSelectedTenantFilter("all");
+            }}
+          >
+            <FilterChoiceGroup
+              legend="Periode"
+              type="radio"
+              options={PERIOD_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+              }))}
+              selected={[selectedPeriod]}
+              onChange={(val) => setSelectedPeriod(val as DashboardPeriod)}
+              columns="grid-cols-2 sm:grid-cols-3"
+            />
 
-          {/* Reset filter button if not default */}
-          {(selectedPeriod !== "7d" || selectedTenantFilter !== "all") && (
-            <button
-              onClick={() => {
-                setSelectedPeriod("7d");
-                setSelectedTenantFilter("all");
-              }}
-              title="Reset ke default (7 Hari & Semua Cabang)"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-600 text-xs font-semibold transition cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span className="hidden sm:inline">Reset</span>
-            </button>
-          )}
-
-          <div className="hidden lg:flex items-center gap-1 text-[11px] font-medium text-zinc-400 border-l border-zinc-200 pl-2">
-            <span>{networkTrend.dateRangeText}</span>
-          </div>
+            <div className="border-t border-zinc-200 pt-4">
+              <FilterChoiceGroup
+                legend="Cabang toko"
+                type="radio"
+                options={[
+                  { value: "all", label: `Semua cabang toko (${tenants.length})` },
+                  ...tenants.map((t) => ({ value: t.id, label: t.outletName })),
+                ]}
+                selected={[selectedTenantFilter]}
+                onChange={(val) => setSelectedTenantFilter(val)}
+                columns="grid-cols-1 sm:grid-cols-2"
+              />
+            </div>
+          </FilterPanel>
         </div>
       </div>
 

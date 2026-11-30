@@ -1,3 +1,4 @@
+import { WIB_TIME_ZONE } from "../../../utils/businessDate";
 import React, { useState } from "react";
 import {
   Sparkles,
@@ -94,6 +95,7 @@ export const StaffOverviewTab: React.FC<StaffOverviewTabProps> = ({
   const isShiftActive = Boolean(currentShift && currentShift.status === "open");
 
   const todayFormatted = new Intl.DateTimeFormat("id-ID", {
+    timeZone: WIB_TIME_ZONE,
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -184,7 +186,7 @@ export const StaffOverviewTab: React.FC<StaffOverviewTabProps> = ({
                     Berjalan
                   </span>
                   <span className="text-xs text-zinc-500 font-medium">
-                    Mulai: {new Date(currentShift!.openedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}
+                    Mulai: {new Date(currentShift!.openedAt).toLocaleTimeString("id-ID", { timeZone: WIB_TIME_ZONE, hour: "2-digit", minute: "2-digit" }) + " WIB"}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-6 mt-3 text-xs">

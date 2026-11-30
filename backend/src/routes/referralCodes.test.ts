@@ -1,30 +1,32 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { Hono } from "hono";
 import referralRoutes from "./referralCodes";
-import { signToken } from "../middleware/auth";
 import { MARKETING_SEEDS } from "../db/seedMarketingUsers";
+import { cleanupTestEntities, ensureTestBaseline, sessionHeaders } from "../test/testAuth";
 
 describe("referralCodes routes integration tests", () => {
   const app = new Hono();
   app.route("/api/referral-codes", referralRoutes);
 
-  let adminToken: string;
-  let tenantToken: string;
+  let adminHeaders: Record<string, string>;
+  let tenantHeaders: Record<string, string>;
   let createdCodeId: string;
 
+  beforeAll(async () => {
+    await ensureTestBaseline();
+  }, 30000);
+
+  afterAll(async () => {
+    if (createdCodeId) {
+      await cleanupTestEntities({ referralCodeIds: [createdCodeId] });
+    }
+  });
+
   it("siapkan token admin dan tenant untuk pengujian", async () => {
-    adminToken = await signToken({
-      userId: "user-admin-01",
-      role: "superadmin",
-      tenantId: null,
-    });
-    tenantToken = await signToken({
-      userId: "user-owner-01",
-      role: "tenant_owner",
-      tenantId: "tenant-01",
-    });
-    expect(adminToken).toBeDefined();
-    expect(tenantToken).toBeDefined();
+    adminHeaders = await sessionHeaders("user-admin-01");
+    tenantHeaders = await sessionHeaders("user-owner-01");
+    expect(adminHeaders.Cookie).toBeDefined();
+    expect(tenantHeaders.Cookie).toBeDefined();
   });
 
   it("GET /api/referral-codes/validate - memvalidasi kode valid dari seed", async () => {
@@ -48,10 +50,7 @@ describe("referralCodes routes integration tests", () => {
   it("POST /api/referral-codes - membuat kode promo baru", async () => {
     const res = await app.request("/api/referral-codes", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
       body: JSON.stringify({
         code: `TESTPROMO${Date.now().toString(36).toUpperCase()}`,
         name: "Promo Uji Coba Otomatis",
@@ -73,9 +72,7 @@ describe("referralCodes routes integration tests", () => {
 
   it("GET /api/referral-codes - mengambil daftar semua kode referral", async () => {
     const res = await app.request("/api/referral-codes", {
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);
@@ -87,9 +84,7 @@ describe("referralCodes routes integration tests", () => {
 
   it("GET /api/referral-codes/:id - mengambil detail satu kode referral", async () => {
     const res = await app.request(`/api/referral-codes/${createdCodeId}`, {
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);
@@ -102,10 +97,7 @@ describe("referralCodes routes integration tests", () => {
   it("PUT /api/referral-codes/:id - memperbarui data kode referral", async () => {
     const res = await app.request(`/api/referral-codes/${createdCodeId}`, {
       method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
       body: JSON.stringify({
         name: "Promo Diperbarui",
         discountValue: 20,
@@ -121,9 +113,7 @@ describe("referralCodes routes integration tests", () => {
 
   it("GET /api/referral-codes/:id/stats - mengambil statistik kode", async () => {
     const res = await app.request(`/api/referral-codes/${createdCodeId}/stats`, {
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);
@@ -136,10 +126,7 @@ describe("referralCodes routes integration tests", () => {
   it("POST /api/referral-codes/:id/toggle-tenant - toggle aktivasi outlet", async () => {
     const res = await app.request(`/api/referral-codes/${createdCodeId}/toggle-tenant`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
       body: JSON.stringify({
         tenantId: "tenant-01",
         isEnabled: "true",
@@ -153,9 +140,7 @@ describe("referralCodes routes integration tests", () => {
 
   it("GET /api/referral-codes/:id/tenants - mengambil daftar tenant dan status aktivasi", async () => {
     const res = await app.request(`/api/referral-codes/${createdCodeId}/tenants`, {
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);
@@ -167,9 +152,7 @@ describe("referralCodes routes integration tests", () => {
   it("DELETE /api/referral-codes/:id - menolak penghapusan oleh non-superadmin", async () => {
     const res = await app.request(`/api/referral-codes/${createdCodeId}`, {
       method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${tenantToken}`,
-      },
+      headers: tenantHeaders,
     });
 
     expect(res.status).toBe(403);
@@ -178,13 +161,12 @@ describe("referralCodes routes integration tests", () => {
   it("DELETE /api/referral-codes/:id - menghapus kode oleh superadmin", async () => {
     const res = await app.request(`/api/referral-codes/${createdCodeId}`, {
       method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
+    createdCodeId = "";
   });
 });

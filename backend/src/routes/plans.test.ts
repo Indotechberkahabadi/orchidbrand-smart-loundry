@@ -1,17 +1,21 @@
-import { describe, it, expect, afterAll } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { Hono } from "hono";
 import planRoutes from "./plans";
-import { signToken } from "../middleware/auth";
 import { db } from "../db/index";
 import { plans } from "../db/schema";
 import { eq } from "drizzle-orm";
+import { ensureTestBaseline, sessionHeaders } from "../test/testAuth";
 
 describe("plans routes integration tests", () => {
   const app = new Hono();
   app.route("/api/plans", planRoutes);
 
-  let adminToken: string;
+  let adminHeaders: Record<string, string>;
   let createdPlanId: string;
+
+  beforeAll(async () => {
+    await ensureTestBaseline();
+  }, 30000);
 
   afterAll(async () => {
     if (createdPlanId) {
@@ -20,12 +24,8 @@ describe("plans routes integration tests", () => {
   });
 
   it("siapkan token admin", async () => {
-    adminToken = await signToken({
-      userId: "user-admin-01",
-      role: "superadmin",
-      tenantId: null,
-    });
-    expect(adminToken).toBeDefined();
+    adminHeaders = await sessionHeaders("user-admin-01");
+    expect(adminHeaders.Cookie).toBeDefined();
   });
 
   it("GET /api/plans/public - publik dapat melihat paket aktif", async () => {
@@ -40,10 +40,7 @@ describe("plans routes integration tests", () => {
     const planCode = `pro_${Date.now().toString(36)}`;
     const res = await app.request("/api/plans", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
       body: JSON.stringify({
         code: planCode,
         name: "Paket Profesional",
@@ -65,9 +62,7 @@ describe("plans routes integration tests", () => {
 
   it("GET /api/plans - superadmin dapat melihat semua paket", async () => {
     const res = await app.request("/api/plans", {
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);
@@ -79,9 +74,7 @@ describe("plans routes integration tests", () => {
 
   it("GET /api/plans/:id - mengambil detail paket", async () => {
     const res = await app.request(`/api/plans/${createdPlanId}`, {
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);
@@ -94,10 +87,7 @@ describe("plans routes integration tests", () => {
   it("PUT /api/plans/:id - memperbarui data paket", async () => {
     const res = await app.request(`/api/plans/${createdPlanId}`, {
       method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
       body: JSON.stringify({
         name: "Paket Profesional Plus",
         pricePerMonth: 275000,
@@ -114,9 +104,7 @@ describe("plans routes integration tests", () => {
   it("DELETE /api/plans/:id - menghapus paket", async () => {
     const res = await app.request(`/api/plans/${createdPlanId}`, {
       method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);

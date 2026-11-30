@@ -1,3 +1,4 @@
+import { businessTimeInput } from "./businessDate";
 import { Order, Tenant } from "../types";
 import { formatCurrency } from "./formatUtils";
 
@@ -18,28 +19,20 @@ export const PERIOD_OPTIONS: PeriodOption[] = [
   { value: "all", label: "Semua Waktu", shortLabel: "Semua" },
 ];
 
-/**
- * Helper to get local YYYY-MM-DD string without UTC shift
- */
-export function toLocalDateKey(d: Date | string): string {
-  const date = typeof d === "string" ? new Date(d) : d;
-  if (isNaN(date.getTime())) return "";
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+// WIB wall-clock fields represented in UTC for calendar arithmetic and chart labels.
+function wibCalendarDate(value: Date | string = new Date()): Date {
+  const local = businessTimeInput(value);
+  return new Date(local ? local + "Z" : NaN);
 }
 
-/**
- * Helper to get local YYYY-MM string
- */
-export function toLocalMonthKey(d: Date | string): string {
-  const date = typeof d === "string" ? new Date(d) : d;
-  if (isNaN(date.getTime())) return "";
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  return `${year}-${month}`;
+function calendarDateKey(date: Date): string {
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : "";
 }
+
+function calendarMonthKey(date: Date): string {
+  return calendarDateKey(date).slice(0, 7);
+}
+
 
 export interface TrendPoint {
   label: string;
@@ -71,7 +64,7 @@ export function generateTrendData(
   period: DashboardPeriod = "7d",
   options?: { tenantId?: string }
 ): TrendAnalysisResult {
-  const now = new Date();
+  const now = wibCalendarDate();
   const activeOrders = orders.filter((o) => {
     if (o.status === "cancelled") return false;
     if (options?.tenantId && options.tenantId !== "all") {
@@ -86,7 +79,7 @@ export function generateTrendData(
 
   if (period === "today") {
     // 6 time buckets for today: 00-04, 04-08, 08-12, 12-16, 16-20, 20-24
-    const todayKey = toLocalDateKey(now);
+    const todayKey = calendarDateKey(now);
     const timeBuckets = [
       { label: "00:00", startHour: 0, endHour: 4 },
       { label: "04:00", startHour: 4, endHour: 8 },
@@ -106,9 +99,9 @@ export function generateTrendData(
     });
 
     activeOrders.forEach((o) => {
-      const oDate = new Date(o.createdAt);
-      if (toLocalDateKey(oDate) === todayKey) {
-        const hour = oDate.getHours();
+      const oDate = wibCalendarDate(o.createdAt);
+      if (calendarDateKey(oDate) === todayKey) {
+        const hour = oDate.getUTCHours();
         const bucketIndex = Math.min(Math.floor(hour / 4), timeBuckets.length - 1);
         if (slots[bucketIndex]) {
           slots[bucketIndex].value += o.totalAmount || 0;
@@ -118,7 +111,7 @@ export function generateTrendData(
     });
 
     periodLabel = "Hari Ini";
-    dateRangeText = now.toLocaleDateString("id-ID", {
+    dateRangeText = now.toLocaleDateString("id-ID", { timeZone: "UTC",
       weekday: "long",
       day: "numeric",
       month: "long",
@@ -127,14 +120,14 @@ export function generateTrendData(
   } else if (period === "7d") {
     for (let i = 6; i >= 0; i--) {
       const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      const dateKey = toLocalDateKey(d);
-      const label = d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+      d.setUTCDate(d.getUTCDate() - i);
+      const dateKey = calendarDateKey(d);
+      const label = d.toLocaleDateString("id-ID", { timeZone: "UTC", day: "numeric", month: "short" });
       slots.push({ label, dateKey, value: 0, ordersCount: 0 });
     }
 
     activeOrders.forEach((o) => {
-      const oDateKey = toLocalDateKey(o.createdAt);
+      const oDateKey = calendarDateKey(wibCalendarDate(o.createdAt));
       const found = slots.find((s) => s.dateKey === oDateKey);
       if (found) {
         found.value += o.totalAmount || 0;
@@ -143,23 +136,23 @@ export function generateTrendData(
     });
 
     const startD = new Date(now);
-    startD.setDate(startD.getDate() - 6);
+    startD.setUTCDate(startD.getUTCDate() - 6);
     periodLabel = "7 Hari Terakhir";
-    dateRangeText = `${startD.toLocaleDateString("id-ID", {
+    dateRangeText = `${startD.toLocaleDateString("id-ID", { timeZone: "UTC",
       day: "numeric",
       month: "short",
-    })} – ${now.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}`;
+    })} – ${now.toLocaleDateString("id-ID", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })}`;
   } else if (period === "30d") {
     for (let i = 29; i >= 0; i--) {
       const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      const dateKey = toLocalDateKey(d);
-      const label = d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+      d.setUTCDate(d.getUTCDate() - i);
+      const dateKey = calendarDateKey(d);
+      const label = d.toLocaleDateString("id-ID", { timeZone: "UTC", day: "numeric", month: "short" });
       slots.push({ label, dateKey, value: 0, ordersCount: 0 });
     }
 
     activeOrders.forEach((o) => {
-      const oDateKey = toLocalDateKey(o.createdAt);
+      const oDateKey = calendarDateKey(wibCalendarDate(o.createdAt));
       const found = slots.find((s) => s.dateKey === oDateKey);
       if (found) {
         found.value += o.totalAmount || 0;
@@ -168,27 +161,27 @@ export function generateTrendData(
     });
 
     const startD = new Date(now);
-    startD.setDate(startD.getDate() - 29);
+    startD.setUTCDate(startD.getUTCDate() - 29);
     periodLabel = "30 Hari Terakhir";
-    dateRangeText = `${startD.toLocaleDateString("id-ID", {
+    dateRangeText = `${startD.toLocaleDateString("id-ID", { timeZone: "UTC",
       day: "numeric",
       month: "short",
-    })} – ${now.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}`;
+    })} – ${now.toLocaleDateString("id-ID", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })}`;
   } else if (period === "this_month") {
     // Days in current month up to today (or end of month)
-    const year = now.getFullYear();
-    const month = now.getMonth();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth();
+    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 
     for (let day = 1; day <= daysInMonth; day++) {
-      const d = new Date(year, month, day);
-      const dateKey = toLocalDateKey(d);
-      const label = `${day} ${d.toLocaleDateString("id-ID", { month: "short" })}`;
+      const d = new Date(Date.UTC(year, month, day));
+      const dateKey = calendarDateKey(d);
+      const label = `${day} ${d.toLocaleDateString("id-ID", { timeZone: "UTC", month: "short" })}`;
       slots.push({ label, dateKey, value: 0, ordersCount: 0 });
     }
 
     activeOrders.forEach((o) => {
-      const oDateKey = toLocalDateKey(o.createdAt);
+      const oDateKey = calendarDateKey(wibCalendarDate(o.createdAt));
       const found = slots.find((s) => s.dateKey === oDateKey);
       if (found) {
         found.value += o.totalAmount || 0;
@@ -196,23 +189,23 @@ export function generateTrendData(
       }
     });
 
-    const monthName = now.toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+    const monthName = now.toLocaleDateString("id-ID", { timeZone: "UTC", month: "long", year: "numeric" });
     periodLabel = `Bulan Ini (${monthName})`;
     dateRangeText = `1 – ${daysInMonth} ${monthName}`;
   } else if (period === "this_year") {
     // 12 months of current year
-    const currentYear = now.getFullYear();
+    const currentYear = now.getUTCFullYear();
     for (let m = 0; m < 12; m++) {
-      const d = new Date(currentYear, m, 1);
+      const d = new Date(Date.UTC(currentYear, m, 1));
       const dateKey = `${currentYear}-${String(m + 1).padStart(2, "0")}`;
-      const label = d.toLocaleDateString("id-ID", { month: "short" });
+      const label = d.toLocaleDateString("id-ID", { timeZone: "UTC", month: "short" });
       slots.push({ label, dateKey, value: 0, ordersCount: 0 });
     }
 
     activeOrders.forEach((o) => {
-      const oDate = new Date(o.createdAt);
-      if (oDate.getFullYear() === currentYear) {
-        const oMonthKey = toLocalMonthKey(oDate);
+      const oDate = wibCalendarDate(o.createdAt);
+      if (oDate.getUTCFullYear() === currentYear) {
+        const oMonthKey = calendarMonthKey(oDate);
         const found = slots.find((s) => s.dateKey === oMonthKey);
         if (found) {
           found.value += o.totalAmount || 0;
@@ -226,28 +219,28 @@ export function generateTrendData(
   } else {
     // "all": Monthly breakdown across history or last 12 months minimum
     let earliest = new Date(now);
-    earliest.setMonth(earliest.getMonth() - 11);
+    earliest.setUTCMonth(earliest.getUTCMonth() - 11);
 
     activeOrders.forEach((o) => {
-      const d = new Date(o.createdAt);
+      const d = wibCalendarDate(o.createdAt);
       if (!isNaN(d.getTime()) && d < earliest) {
         earliest = new Date(d);
       }
     });
 
-    const startMonth = new Date(earliest.getFullYear(), earliest.getMonth(), 1);
-    const endMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startMonth = new Date(Date.UTC(earliest.getUTCFullYear(), earliest.getUTCMonth(), 1));
+    const endMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
     const cursor = new Date(startMonth);
     while (cursor <= endMonth) {
-      const dateKey = toLocalMonthKey(cursor);
-      const label = cursor.toLocaleDateString("id-ID", { month: "short", year: "2-digit" });
+      const dateKey = calendarMonthKey(cursor);
+      const label = cursor.toLocaleDateString("id-ID", { timeZone: "UTC", month: "short", year: "2-digit" });
       slots.push({ label, dateKey, value: 0, ordersCount: 0 });
-      cursor.setMonth(cursor.getMonth() + 1);
+      cursor.setUTCMonth(cursor.getUTCMonth() + 1);
     }
 
     activeOrders.forEach((o) => {
-      const oMonthKey = toLocalMonthKey(o.createdAt);
+      const oMonthKey = calendarMonthKey(wibCalendarDate(o.createdAt));
       const found = slots.find((s) => s.dateKey === oMonthKey);
       if (found) {
         found.value += o.totalAmount || 0;
@@ -373,7 +366,7 @@ export function generateBranchPerformance(
   const trend = generateTrendData(orders, period);
   const validDateKeys = new Set(trend.chartData.map((c) => c.dateKey));
 
-  const now = new Date();
+  const now = wibCalendarDate();
   const branchMap = new Map<string, { orderCount: number; totalOmset: number }>();
 
   orders.forEach((o) => {
@@ -381,11 +374,11 @@ export function generateBranchPerformance(
 
     let inPeriod = false;
     if (period === "today") {
-      inPeriod = toLocalDateKey(o.createdAt) === toLocalDateKey(now);
+      inPeriod = calendarDateKey(wibCalendarDate(o.createdAt)) === calendarDateKey(now);
     } else if (period === "7d" || period === "30d" || period === "this_month") {
-      inPeriod = validDateKeys.has(toLocalDateKey(o.createdAt));
+      inPeriod = validDateKeys.has(calendarDateKey(wibCalendarDate(o.createdAt)));
     } else if (period === "this_year") {
-      inPeriod = new Date(o.createdAt).getFullYear() === now.getFullYear();
+      inPeriod = wibCalendarDate(o.createdAt).getUTCFullYear() === now.getUTCFullYear();
     } else {
       inPeriod = true;
     }
@@ -422,7 +415,7 @@ export function generateBranchPerformance(
       subscriptionStatus = "trial";
     } else {
       const diffDays = Math.ceil(
-        (new Date(t.subscriptionUntil).getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+        (new Date(t.subscriptionUntil).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
       );
       if (diffDays < 0) subscriptionStatus = "expired";
       else if (diffDays <= 7) subscriptionStatus = "critical";

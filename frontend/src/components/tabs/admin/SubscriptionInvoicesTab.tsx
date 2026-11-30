@@ -24,6 +24,7 @@ import { ACCOUNT_TIERS, SubscriptionInvoice } from "../../../types";
 import { useToast } from "../../common/ToastContext";
 import { useConfirm } from "../../common/ConfirmContext";
 import { ModalWrapper } from "../../common/ModalWrapper";
+import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 
 const ACTIVATION_REASON_LABELS: Record<string, string> = {
   ownership_changed: "Kepemilikan cabang berubah",
@@ -317,22 +318,46 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
           <h2 className="text-lg font-bold text-zinc-900 tracking-tight">Verifikasi Tagihan Langganan</h2>
           <p className="text-xs text-zinc-500">Tinjau bukti pembayaran dan aktivasi perpanjangan langganan outlet.</p>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 sm:flex-initial min-w-[180px]">
             <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Cari invoice, outlet..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 pr-3 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs outline-none focus:ring-1 focus:ring-zinc-900 focus:border-zinc-900 w-52"
+              className="w-full sm:w-52 min-h-[44px] sm:min-h-[34px] pl-9 pr-3 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs outline-none focus:ring-1 focus:ring-zinc-900 focus:border-zinc-900"
             />
           </div>
+
+          <FilterPanel
+            title="Filter tagihan"
+            activeCount={statusFilter !== "all" ? 1 : 0}
+            onReset={() => setStatusFilter("all")}
+          >
+            <FilterChoiceGroup
+              legend="Status tagihan"
+              type="radio"
+              options={[
+                { value: "all", label: "Semua invoice" },
+                { value: "pending_verification", label: "Menunggu verifikasi" },
+                { value: "unpaid", label: "Belum dibayar" },
+                { value: "paid", label: "Lunas" },
+                { value: "rejected", label: "Ditolak" },
+                { value: "expired", label: "Kedaluwarsa" },
+                { value: "cancelled", label: "Dibatalkan" },
+                { value: "review_required", label: "Perlu review" },
+              ]}
+              selected={[statusFilter]}
+              onChange={(val) => setStatusFilter(val)}
+              columns="grid-cols-1 sm:grid-cols-2"
+            />
+          </FilterPanel>
 
           <button
             type="button"
             onClick={() => setShowRefundPanel(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-700 transition cursor-pointer"
+            className="inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-700 transition cursor-pointer"
           >
             <span>Jurnal Refund</span>
           </button>
@@ -340,38 +365,31 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
           <button
             type="button"
             onClick={fetchInvoices}
-            className="p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 transition-all cursor-pointer"
+            className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] items-center justify-center p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 transition-all cursor-pointer"
             title="Muat Ulang"
+            aria-label="Muat Ulang Tagihan"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
-      {/* Filter Tabs Status */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {[
-          { id: "all", label: "Semua Invoice" },
-          { id: "pending_verification", label: "Menunggu Verifikasi" },
-          { id: "unpaid", label: "Belum Dibayar" },
-          { id: "paid", label: "Lunas" },
-          { id: "rejected", label: "Ditolak" },
-          { id: "expired", label: "Kedaluwarsa" },
-          { id: "cancelled", label: "Dibatalkan" },
-          { id: "review_required", label: "Perlu Review" },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setStatusFilter(tab.id)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 ${
-              statusFilter === tab.id
-                ? "bg-blue-700 text-white shadow-xs"
-                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+
+      {statusFilter !== "all" && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600">
+          <span>Menampilkan status:</span>
+          <span className="inline-flex items-center rounded-lg bg-blue-50 border border-blue-200 px-2.5 py-0.5 font-semibold text-blue-900">
+            {{
+              pending_verification: "Menunggu Verifikasi",
+              unpaid: "Belum Dibayar",
+              paid: "Lunas",
+              rejected: "Ditolak",
+              expired: "Kedaluwarsa",
+              cancelled: "Dibatalkan",
+              review_required: "Perlu Review",
+            }[statusFilter] || statusFilter}
+          </span>
+        </div>
+      )}
 
       {/* Tabel Invoices */}
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm overflow-hidden">

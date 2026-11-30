@@ -1,3 +1,5 @@
+import { addBusinessDays, businessDateKey, WIB_TIME_ZONE } from "../../utils/businessDate";
+import { orderCashRows, orderPaymentLabel } from "../../utils/orderCash";
 import React, { useState, useMemo } from "react";
 import {
   Plus,
@@ -13,29 +15,23 @@ import {
   Award,
   Crown,
   Star,
-  Calendar,
   Eye,
   Clock,
   CheckCircle,
   X,
   ExternalLink,
   MessageCircle,
-  ArrowUpDown,
-  Filter,
-  Sparkles,
   ChevronLeft,
   ChevronRight,
   Flame,
-  UserPlus,
-  UserCheck,
-  UserX,
-  Gem,
 } from "lucide-react";
 import WhatsAppIcon from "../common/WhatsAppIcon";
 import { ModalWrapper } from "../common/ModalWrapper";
-import { Customer, Order, Role, Tenant, DateFilterPreset } from "../../types";
-import { ShadcnDataTable, ColumnDef } from "../common/ShadcnDataTable";
+import { Customer, Order, Role, Tenant } from "../../types";
+import { ShadcnDataTable, ColumnDef, filterByDatePreset } from "../common/ShadcnDataTable";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
+import { CUSTOMER_MONTHS, CustomerFilterPanel, defaultCustomerFilters } from "./CustomerFilterPanel";
+import type { CustomerSegment } from "./CustomerFilterPanel";
 
 interface CustomersTabProps {
   customers: Customer[];
@@ -72,20 +68,13 @@ const statusBadgeStyles: Record<string, string> = {
   drying_ironing: "bg-amber-50 text-amber-800 border-amber-200",
 };
 
-const MONTH_NAMES = [
-  "Januari",
-  "Februari",
-  "Maret",
-  "April",
-  "Mei",
-  "Juni",
-  "Juli",
-  "Agustus",
-  "September",
-  "Oktober",
-  "November",
-  "Desember",
-];
+const segmentMatches: Record<CustomerSegment, (customer: CustomerWithStats) => boolean> = {
+  top_order: (customer) => customer.isTopOrder || customer.ordersInPeriod >= 3,
+  top_spender: (customer) => customer.isTopSpender || customer.spentInPeriod >= 200000,
+  active_period: (customer) => customer.ordersInPeriod > 0,
+  new_customer: (customer) => customer.isNew,
+  passive: (customer) => customer.isPassive,
+};
 
 export const CustomersTab: React.FC<CustomersTabProps> = ({
   customers,
@@ -98,17 +87,14 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
   onDeleteCustomer,
 }) => {
   const isSuperAdmin = currentUserRole === "superadmin";
+  const canSeeCustomerTotals = currentUserRole === "tenant_owner";
+  const showTenantFilters = isSuperAdmin || tenants.length > 1;
+  const today = businessDateKey();
 
   // --- FILTER & SORT STATE ---
   const [searchQuery, setSearchQuery] = useState("");
-  const [datePreset, setDatePreset] = useState<DateFilterPreset>("this_month");
-  const [selectedMonth, setSelectedMonth] = useState<string>("all");
-  const [selectedYear, setSelectedYear] = useState<string>(
-    new Date().getFullYear().toString()
-  );
-  const [segmentFilter, setSegmentFilter] = useState<string>("all");
-  const [tenantFilter, setTenantFilter] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<string>("orders_period");
+  const [filters, setFilters] = useState(defaultCustomerFilters);
+  const { period, months, year, segments, tenantIds, sort: sortBy } = filters;
 
   // --- DETAIL MODAL STATE ---
   const [selectedCustomerForDetail, setSelectedCustomerForDetail] =
@@ -116,88 +102,52 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
   const [detailOrderPage, setDetailOrderPage] = useState(1);
   const DETAIL_PAGE_SIZE = 5;
 
-  // Available years from orders & customers
+  const currentYear = today.slice(0, 4);
   const availableYears = useMemo(() => {
-    const yearsSet = new Set<string>();
-    const currentYr = new Date().getFullYear().toString();
-    yearsSet.add(currentYr);
-    yearsSet.add((new Date().getFullYear() - 1).toString());
+    const yearsSet = new Set([currentYear, String(Number(currentYear) - 1), year]);
 
     orders.forEach((o) => {
       if (o.createdAt) {
-        const yr = new Date(o.createdAt).getFullYear();
-        if (!isNaN(yr)) yearsSet.add(yr.toString());
+        const orderYear = businessDateKey(o.createdAt).slice(0, 4);
+        if (orderYear) yearsSet.add(orderYear);
       }
     });
     return Array.from(yearsSet).sort().reverse();
-  }, [orders]);
+  }, [orders, currentYear, year]);
 
-  // Helper: Mengecek apakah tanggal order masuk dalam periode yang dipilih
-  const isOrderInSelectedPeriod = (orderDateStr: string) => {
-    const d = new Date(orderDateStr);
-    if (isNaN(d.getTime())) return false;
-
-    const now = new Date();
-
-    // 1. Jika pengguna memilih spesifik bulan tertentu
-    if (selectedMonth !== "all") {
-      const monthNum = parseInt(selectedMonth, 10);
-      const yearNum = parseInt(selectedYear, 10);
-      return d.getMonth() === monthNum && d.getFullYear() === yearNum;
+  const isOrderInSelectedPeriod = (value: string) => {
+    const date = businessDateKey(value);
+    if (!date) return false;
+    if (period === "custom_months") {
+      return date.slice(0, 4) === year && (months.length === 0 || months.includes(date.slice(5, 7)));
     }
-
-    // 2. Berdasarkan DateFilterPreset
-    switch (datePreset) {
-      case "today": {
-        const today = new Date();
-        return (
-          d.getDate() === today.getDate() &&
-          d.getMonth() === today.getMonth() &&
-          d.getFullYear() === today.getFullYear()
-        );
-      }
-      case "this_week": {
-        const startOfWeek = new Date(now);
-        const day = startOfWeek.getDay() || 7;
-        startOfWeek.setHours(0, 0, 0, 0);
-        startOfWeek.setDate(startOfWeek.getDate() - day + 1);
-        return d >= startOfWeek;
-      }
-      case "this_month": {
-        return (
-          d.getMonth() === now.getMonth() &&
-          d.getFullYear() === now.getFullYear()
-        );
-      }
-      case "this_year": {
-        return d.getFullYear() === now.getFullYear();
-      }
-      case "all":
-      default:
-        return true;
+    if (period === "this_week") {
+      const weekday = new Date(today + "T00:00:00Z").getUTCDay() || 7;
+      return date >= addBusinessDays(today, 1 - weekday) && date <= today;
     }
+    return filterByDatePreset(value, period);
   };
 
   // Label Periode Aktif untuk Info Header
-  const activePeriodLabel = useMemo(() => {
-    if (selectedMonth !== "all") {
-      const mIdx = parseInt(selectedMonth, 10);
-      return `${MONTH_NAMES[mIdx]} ${selectedYear}`;
-    }
-    switch (datePreset) {
+  const activePeriodLabel = (() => {
+    switch (period) {
+      case "custom_months":
+        if (months.length === 0) return `Tahun ${year}`;
+        if (months.length === 1) return `${CUSTOMER_MONTHS[Number(months[0]) - 1].label} ${year}`;
+        return `${months.length} bulan pada ${year}`;
       case "today":
         return "Hari Ini";
       case "this_week":
         return "Minggu Ini";
       case "this_month":
-        return `Bulan Ini (${MONTH_NAMES[new Date().getMonth()]} ${new Date().getFullYear()})`;
+        return `Bulan Ini (${CUSTOMER_MONTHS[Number(today.slice(5, 7)) - 1].label} ${currentYear})`;
       case "this_year":
-        return `Tahun ${new Date().getFullYear()}`;
+        return `Tahun ${currentYear}`;
       case "all":
       default:
         return "Semua Waktu";
     }
-  }, [selectedMonth, selectedYear, datePreset]);
+  })();
 
   // --- HITUNG STATISTIK PELANGGAN (AGGREGATION) ---
   const enrichedCustomers = useMemo<CustomerWithStats[]>(() => {
@@ -215,26 +165,20 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
     const mapped = customers.map((cust) => {
       const custOrders = ordersByCustomer[cust.id] || [];
 
-      // Semua order
-      const totalOrdersAllTime = custOrders.length;
-      const totalSpentAllTime = custOrders
-        .filter((o) => o.paymentStatus === "paid")
-        .reduce((sum, o) => sum + o.totalAmount, 0);
-
-      // Order dalam periode terpilih
-      const ordersInPeriodList = custOrders.filter((o) =>
-        isOrderInSelectedPeriod(o.createdAt)
-      );
-      const ordersInPeriod = ordersInPeriodList.length;
-      const spentInPeriod = ordersInPeriodList
-        .filter((o) => o.paymentStatus === "paid")
-        .reduce((sum, o) => sum + o.totalAmount, 0);
+      const effectiveOrders = custOrders.filter(order => order.status !== "cancelled");
+      const totalOrdersAllTime = effectiveOrders.length;
+      const ordersInPeriod = effectiveOrders.filter(order => isOrderInSelectedPeriod(order.createdAt)).length;
+      const movements = canSeeCustomerTotals ? orderCashRows(custOrders) : [];
+      const netAmount = (entry: ReturnType<typeof orderCashRows>[number]) => entry.type === "income" ? entry.amount : -entry.amount;
+      const totalSpentAllTime = movements.reduce((sum, entry) => sum + netAmount(entry), 0);
+      const spentInPeriod = movements.filter(entry => isOrderInSelectedPeriod(entry.date))
+        .reduce((sum, entry) => sum + netAmount(entry), 0);
 
       // Order terakhir
       let lastOrderDate: string | null = null;
       let daysSinceLastOrder: number | null = null;
-      if (custOrders.length > 0) {
-        const sortedOrders = [...custOrders].sort(
+      if (effectiveOrders.length > 0) {
+        const sortedOrders = [...effectiveOrders].sort(
           (a, b) =>
             new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
         );
@@ -278,41 +222,34 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
 
     return mapped.map((c) => ({
       ...c,
-      isTopOrder: maxOrders > 0 && c.ordersInPeriod === maxOrders,
-      isTopSpender: maxSpent > 0 && c.spentInPeriod === maxSpent,
+      isTopOrder: canSeeCustomerTotals && maxOrders > 0 && c.ordersInPeriod === maxOrders,
+      isTopSpender: canSeeCustomerTotals && maxSpent > 0 && c.spentInPeriod === maxSpent,
     }));
-  }, [customers, orders, selectedMonth, selectedYear, datePreset, tenants]);
+  }, [customers, orders, period, months, year, today, tenants, canSeeCustomerTotals]);
 
   // --- FILTERING & SORTING DATA TABEL ---
   const filteredAndSortedCustomers = useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
+    const activeSegments = canSeeCustomerTotals
+      ? segments
+      : segments.filter((segment) => segment !== "top_order" && segment !== "top_spender");
+    const activeTenantIds = showTenantFilters
+      ? tenantIds.filter((id) => tenants.some((tenant) => tenant.id === id))
+      : [];
+
     return enrichedCustomers
       .filter((cust) => {
-        // Search query
-        const q = searchQuery.toLowerCase().trim();
         const matchSearch =
-          !q ||
-          cust.name.toLowerCase().includes(q) ||
-          cust.phone.includes(q) ||
-          (cust.address && cust.address.toLowerCase().includes(q)) ||
-          (cust.notes && cust.notes.toLowerCase().includes(q));
+          !query ||
+          cust.name.toLowerCase().includes(query) ||
+          cust.phone.includes(query) ||
+          cust.address?.toLowerCase().includes(query) ||
+          cust.notes?.toLowerCase().includes(query);
 
-        // Tenant filter
         const matchTenant =
-          tenantFilter === "all" || cust.tenantId === tenantFilter;
-
-        // Segment filter
-        let matchSegment = true;
-        if (segmentFilter === "top_order") {
-          matchSegment = cust.isTopOrder || cust.ordersInPeriod >= 3;
-        } else if (segmentFilter === "top_spender") {
-          matchSegment = cust.isTopSpender || cust.spentInPeriod >= 200000;
-        } else if (segmentFilter === "active_period") {
-          matchSegment = cust.ordersInPeriod > 0;
-        } else if (segmentFilter === "new_customer") {
-          matchSegment = cust.isNew;
-        } else if (segmentFilter === "passive") {
-          matchSegment = cust.isPassive;
-        }
+          activeTenantIds.length === 0 || (cust.tenantId != null && activeTenantIds.includes(cust.tenantId));
+        const matchSegment = activeSegments.length === 0 ||
+          activeSegments.some((segment) => segmentMatches[segment](cust));
 
         return matchSearch && matchTenant && matchSegment;
       })
@@ -339,7 +276,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
         }
         return 0;
       });
-  }, [enrichedCustomers, searchQuery, tenantFilter, segmentFilter, sortBy]);
+  }, [enrichedCustomers, searchQuery, tenantIds, segments, sortBy, tenants, showTenantFilters, canSeeCustomerTotals]);
 
   // --- STATISTIK RINGKASAN ATAS (METRICS) ---
   const metrics = useMemo(() => {
@@ -488,7 +425,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
         );
       },
     },
-    ...(isSuperAdmin || tenants.length > 1
+    ...(showTenantFilters
       ? ([
           {
             id: "outlet",
@@ -504,7 +441,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
       : []),
     {
       id: "ordersInPeriod",
-      header: `Order (${selectedMonth !== "all" ? "Bulan Terpilih" : datePreset === "all" ? "Total" : "Periode"})`,
+      header: period === "all" ? "Order (Total)" : "Order (Periode)",
       cell: (cust) => {
         return (
           <div className="whitespace-nowrap">
@@ -526,7 +463,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
         );
       },
     },
-    {
+    ...(canSeeCustomerTotals ? [{
       id: "spentInPeriod",
       header: "Total Belanja",
       cell: (cust) => {
@@ -536,12 +473,12 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
               Rp {cust.spentInPeriod.toLocaleString("id-ID")}
             </div>
             <div className="text-[10px] text-zinc-400 mt-0.5">
-              LTV: Rp {cust.totalSpentAllTime.toLocaleString("id-ID")}
+              Total: Rp {cust.totalSpentAllTime.toLocaleString("id-ID")}
             </div>
           </div>
         );
       },
-    },
+    } as ColumnDef<CustomerWithStats>] : []),
     {
       id: "lastOrder",
       header: "Kunjungan Terakhir",
@@ -572,7 +509,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
               {label}
             </span>
             <div className="text-[10px] text-zinc-400 mt-0.5 font-mono">
-              {new Date(cust.lastOrderDate).toLocaleDateString("id-ID", {
+              {new Date(cust.lastOrderDate).toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE,
                 day: "numeric",
                 month: "short",
                 year: "numeric",
@@ -662,7 +599,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
       {/* ========================================================================= */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-bold text-zinc-900 tracking-tight">
               Data & Analisis Pelanggan
             </h2>
@@ -725,6 +662,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
           </p>
         </div>
 
+        {canSeeCustomerTotals && <>
         {/* Card 3: Pelanggan Teraktif (Top Frequency) */}
         <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/90 via-orange-50/40 to-white p-4 sm:p-5 shadow-sm relative overflow-hidden group hover:border-amber-300 transition">
           <div className="flex items-center justify-between text-xs text-amber-800 font-semibold">
@@ -760,6 +698,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
             {metrics.topSpenderCust ? metrics.topSpenderCust.name : "Belum Ada"}
           </p>
         </div>
+        </>}
       </div>
 
       {/* ========================================================================= */}
@@ -772,107 +711,31 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
         searchPlaceholder="Cari pelanggan (nama, WhatsApp, alamat)..."
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        datePreset={datePreset}
-        onDatePresetChange={(preset) => {
-          setDatePreset(preset);
-          setSelectedMonth("all"); // reset specific month dropdown if preset changed
-        }}
+        paginationResetKey={JSON.stringify(filters)}
         customFilters={
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Filter Bulan Spesifik */}
-            <div className="flex items-center gap-1 bg-zinc-50 border border-zinc-200 rounded-lg px-2 py-0.5">
-              <Calendar className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-              <select
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                className="text-xs font-semibold bg-transparent text-zinc-700 outline-none cursor-pointer py-1"
-                title="Pilih Bulan Khusus"
-              >
-                <option value="all">Pilih Bulan (Bebas)</option>
-                {MONTH_NAMES.map((m, idx) => (
-                  <option key={idx} value={idx.toString()}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-
-              {selectedMonth !== "all" && (
-                <select
-                  value={selectedYear}
-                  onChange={(e) => setSelectedYear(e.target.value)}
-                  className="text-xs font-semibold bg-transparent text-zinc-700 outline-none cursor-pointer py-1 pl-1 border-l border-zinc-200"
-                  title="Pilih Tahun"
-                >
-                  {availableYears.map((yr) => (
-                    <option key={yr} value={yr}>
-                      {yr}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {/* Filter Segmen Aktivitas Pelanggan */}
-            <div className="flex items-center gap-1">
-              <select
-                value={segmentFilter}
-                onChange={(e) => setSegmentFilter(e.target.value)}
-                className="py-1.5 px-2.5 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-zinc-900 transition"
-              >
-                <option value="all">Semua Segmen</option>
-                <option value="top_order">⭐ Teraktif (Top Order)</option>
-                <option value="top_spender">💎 Top Spender (Belanja Terbanyak)</option>
-                <option value="active_period">🔥 Aktif di Periode Ini</option>
-                <option value="new_customer">🌱 Pelanggan Baru (&lt; 30 hari)</option>
-                <option value="passive">💤 Perlu Follow-up (Pasif &gt; 30 hari)</option>
-              </select>
-            </div>
-
-            {/* Sort Dropdown */}
-            <div className="flex items-center gap-1">
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="py-1.5 px-2.5 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-zinc-900 transition"
-              >
-                <option value="orders_period">Sort: Order Terbanyak (Periode)</option>
-                <option value="spent_period">Sort: Belanja Terbanyak (Periode)</option>
-                <option value="orders_all">Sort: Total Order All-Time</option>
-                <option value="spent_all">Sort: Total Belanja All-Time</option>
-                <option value="last_order">Sort: Terakhir Cuci (Terbaru)</option>
-                <option value="name_asc">Sort: Nama Pelanggan (A-Z)</option>
-              </select>
-            </div>
-
-            {/* Filter Cabang (Superadmin or multi-tenant) */}
-            {(isSuperAdmin || tenants.length > 1) && (
-              <select
-                value={tenantFilter}
-                onChange={(e) => setTenantFilter(e.target.value)}
-                className="py-1.5 px-2.5 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-zinc-900 transition"
-              >
-                <option value="all">Semua Cabang</option>
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.outletName}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+          <CustomerFilterPanel
+            filters={filters}
+            onChange={setFilters}
+            availableYears={availableYears}
+            tenants={tenants}
+            showTenants={showTenantFilters}
+            canSeeCustomerTotals={canSeeCustomerTotals}
+          />
         }
         emptyMessage="Tidak ada pelanggan yang sesuai dengan filter atau kata kunci pencarian."
         emptyContent={
-          <EmptyStateWalkthrough
-            icon={<Users className="w-5 h-5 text-zinc-400" />}
-            title="Belum Ada Data Pelanggan Terdaftar"
-            description="Database kontak pelanggan laundry masih kosong atau tidak ada data yang cocok dengan kata kunci pencarian."
-            tips={[
-              "Data pelanggan baru otomatis tersimpan saat kasir menginput nama & nomor WhatsApp pada kasir order.",
-              "Nomor WhatsApp pelanggan digunakan untuk pengiriman nota digital & pemberitahuan cucian otomatis.",
-              "Riwayat kunjungan, total transaksi, dan status loyalitas pelanggan dapat dipantau langsung dari tabel ini.",
-            ]}
-          />
+          customers.length === 0 && (
+            <EmptyStateWalkthrough
+              icon={<Users className="w-5 h-5 text-zinc-400" />}
+              title="Belum Ada Data Pelanggan Terdaftar"
+              description="Database kontak pelanggan laundry masih kosong atau tidak ada data yang cocok dengan kata kunci pencarian."
+              tips={[
+                "Data pelanggan baru otomatis tersimpan saat kasir menginput nama & nomor WhatsApp pada kasir order.",
+                "Nomor WhatsApp pelanggan digunakan untuk pengiriman nota digital & pemberitahuan cucian otomatis.",
+                "Riwayat kunjungan, total transaksi, dan status loyalitas pelanggan dapat dipantau langsung dari tabel ini.",
+              ]}
+            />
+          )
         }
         initialPageSize={10}
       />
@@ -964,9 +827,10 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
 
               {/* 4 Mini Stat Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {canSeeCustomerTotals && <>
                 <div className="p-3 rounded-xl border border-zinc-200 bg-white shadow-2xs">
                   <span className="text-[10.5px] text-zinc-500 font-medium">
-                    Total Belanja (LTV)
+                    Total Belanja
                   </span>
                   <div className="text-sm font-bold text-zinc-900 mt-0.5 font-mono">
                     Rp {selectedCustomerForDetail.totalSpentAllTime.toLocaleString("id-ID")}
@@ -981,6 +845,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
                     Rp {selectedCustomerForDetail.spentInPeriod.toLocaleString("id-ID")}
                   </div>
                 </div>
+                </>}
 
                 <div className="p-3 rounded-xl border border-zinc-200 bg-white shadow-2xs">
                   <span className="text-[10.5px] text-zinc-500 font-medium">
@@ -1085,7 +950,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
                                 {ord.invoiceNo}
                               </td>
                               <td className="py-2.5 px-3 text-zinc-600 whitespace-nowrap">
-                                {new Date(ord.createdAt).toLocaleDateString("id-ID", {
+                                {new Date(ord.createdAt).toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE,
                                   day: "numeric",
                                   month: "short",
                                   year: "numeric",
@@ -1116,7 +981,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
                                       : "bg-amber-50 text-amber-700 border-amber-200"
                                   }`}
                                 >
-                                  {ord.paymentStatus === "paid" ? "Lunas" : "Belum Lunas"}
+                                  {orderPaymentLabel(ord)}
                                 </span>
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono font-bold text-zinc-900">

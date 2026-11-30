@@ -1,24 +1,29 @@
-import { describe, it, expect, beforeAll } from "bun:test";
-import { app } from "../index";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import { app, initializeApplication } from "../index";
 import { db } from "../db/index";
-import { users, tenants, orders, shifts, referralCodes } from "../db/schema";
-import { eq } from "drizzle-orm";
-import { signToken } from "../middleware/auth";
+import { users, tenants, services } from "../db/schema";
 import { registerNewTenant } from "./signupService";
+import { cleanupTestEntities, ensureTestBaseline, sessionHeaders } from "../test/testAuth";
 
 describe("Business Logic Fixes & AI Assistant Verification", () => {
-  let superadminToken: string;
-  let ownerToken: string;
-  let expiredOwnerToken: string;
-  let staffToken: string;
+  let ownerHeaders: Record<string, string>;
+  let expiredOwnerHeaders: Record<string, string>;
+  let staffHeaders: Record<string, string>;
   let testTenantId: string;
   let expiredTenantId: string;
+  let superadminId: string;
+  const fallbackUserIds: string[] = [];
+  const fallbackTenantIds: string[] = [];
 
   beforeAll(async () => {
+    await ensureTestBaseline();
+    await initializeApplication(false);
+
     testTenantId = `tenant-bl-${Date.now()}`;
     expiredTenantId = `tenant-exp-${Date.now()}`;
+    superadminId = `usr-superadmin-${Date.now()}`;
 
-    // Seed user owner active
+    // Seed user owner active (premium agar staf kasir diizinkan)
     await db.insert(users).values({
       id: `user-owner-${testTenantId}`,
       name: "Owner Aktif",
@@ -27,6 +32,8 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
       role: "tenant_owner",
       status: "active",
       tenantId: testTenantId,
+      tier: "premium",
+      subscriptionUntil: "2099-12-31",
     });
 
     // Seed test tenant active
@@ -37,7 +44,18 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
       phone: "081234567890",
       address: "Jl. Bisnis No. 1",
       status: "active",
+      tier: "premium",
       subscriptionUntil: "2099-12-31",
+    });
+
+    // Seed active catalog service for staff order pricing
+    await db.insert(services).values({
+      id: `svc-bl-${Date.now()}`,
+      tenantId: testTenantId,
+      name: "Cuci Komplit Reguler",
+      unit: "kg",
+      pricePerUnit: 10000,
+      status: "active",
     });
 
     // Seed user owner expired
@@ -49,6 +67,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
       role: "tenant_owner",
       status: "active",
       tenantId: expiredTenantId,
+      subscriptionUntil: "2020-01-01",
     });
 
     // Seed test tenant expired
@@ -71,10 +90,11 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
       role: "staff",
       status: "active",
       tenantId: testTenantId,
+      tier: "premium",
+      subscriptionUntil: "2099-12-31",
     });
 
     // Seed superadmin user
-    const superadminId = `usr-superadmin-${Date.now()}`;
     await db.insert(users).values({
       id: superadminId,
       name: "Superadmin Test",
@@ -84,29 +104,21 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
       status: "active",
     });
 
-    // Generate tokens
-    superadminToken = await signToken({
-      userId: superadminId,
-      role: "superadmin",
-      tenantId: null,
-    });
+    ownerHeaders = await sessionHeaders(`user-owner-${testTenantId}`);
+    expiredOwnerHeaders = await sessionHeaders(`user-owner-${expiredTenantId}`);
+    staffHeaders = await sessionHeaders(`usr-staff-${testTenantId}`);
+  }, 30000);
 
-    ownerToken = await signToken({
-      userId: `user-owner-${testTenantId}`,
-      role: "tenant_owner",
-      tenantId: testTenantId,
-    });
-
-    expiredOwnerToken = await signToken({
-      userId: `user-owner-${expiredTenantId}`,
-      role: "tenant_owner",
-      tenantId: expiredTenantId,
-    });
-
-    staffToken = await signToken({
-      userId: `usr-staff-${testTenantId}`,
-      role: "staff",
-      tenantId: testTenantId,
+  afterAll(async () => {
+    await cleanupTestEntities({
+      tenantIds: [testTenantId, expiredTenantId, ...fallbackTenantIds],
+      userIds: [
+        `user-owner-${testTenantId}`,
+        `user-owner-${expiredTenantId}`,
+        `usr-staff-${testTenantId}`,
+        superadminId,
+        ...fallbackUserIds,
+      ],
     });
   });
 
@@ -138,6 +150,8 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
       expect(res.data?.referralNotice).toBeDefined();
       expect(res.data?.referralCode).toBeNull();
       expect(res.message).toContain("Pendaftaran berhasil");
+      if (res.data?.userId) fallbackUserIds.push(res.data.userId);
+      if (res.data?.tenantId) fallbackTenantIds.push(res.data.tenantId);
     });
   });
 
@@ -149,10 +163,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
       // 1. Buka shift kasir
       const openShiftRes = await app.request("/api/shifts/open", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({
           startingCash: 50000,
           notes: "Shift Pagi Test",
@@ -165,19 +176,25 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
       // 2. Buat order cash paid
       const orderRes = await app.request("/api/orders", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({
           newCustomer: {
             name: "Pelanggan Tunai",
             phone: "081999888777",
           },
           serviceType: "Cuci Komplit Reguler",
+          unit: "kg",
           weightOrQty: 3,
           pricePerUnit: 10000,
           totalAmount: 30000,
+          items: [
+            {
+              serviceType: "Cuci Komplit Reguler",
+              weightOrQty: 3,
+              unit: "kg",
+              pricePerUnit: 10000,
+            },
+          ],
           paymentStatus: "paid",
           paymentMethod: "cash",
         }),
@@ -190,7 +207,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
 
       // 3. Periksa kalkulasi active shift
       const activeShiftRes = await app.request("/api/shifts/active", {
-        headers: { Authorization: `Bearer ${staffToken}` },
+        headers: staffHeaders,
       });
       expect(activeShiftRes.status).toBe(200);
       const activeBody = await activeShiftRes.json();
@@ -200,10 +217,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
       // 4. Tutup shift
       const closeRes = await app.request("/api/shifts/close", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({
           shiftId,
           actualCashTotal: activeBody.data.expectedCash,
@@ -220,17 +234,17 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
   describe("3. Tenant Expiration Real-time Enforcement (5.a)", () => {
     it("authMiddleware menolak request dari token outlet yang telah kedaluwarsa dengan 403 SUBSCRIPTION_EXPIRED", async () => {
       const res = await app.request("/api/orders", {
-        headers: { Authorization: `Bearer ${expiredOwnerToken}` },
+        headers: expiredOwnerHeaders,
       });
       expect(res.status).toBe(403);
       const body = await res.json();
       expect(body.code).toBe("SUBSCRIPTION_EXPIRED");
-      expect(body.message).toContain("Masa aktif langganan outlet ini telah berakhir");
+      expect(body.message).toContain("Langganan berakhir. Owner dapat melakukan perpanjangan.");
     });
 
     it("authMiddleware mengizinkan rute paket & langganan bagi token outlet yang kedaluwarsa agar dapat melakukan pembayaran", async () => {
       const res = await app.request("/api/plans/public", {
-        headers: { Authorization: `Bearer ${expiredOwnerToken}` },
+        headers: expiredOwnerHeaders,
       });
       expect(res.status).toBe(200);
       const body = await res.json();
@@ -254,10 +268,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat dengan token sah memberikan jawaban operasional dan konteks toko", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${ownerToken}`,
-        },
+        headers: ownerHeaders,
         body: JSON.stringify({ message: "Berikan ringkasan toko hari ini" }),
       });
 
@@ -272,10 +283,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat dapat memberikan panduan noda pakaian", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({ message: "Bagaimana cara hilangkan noda tinta pulpen?" }),
       });
 
@@ -288,10 +296,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat memberikan panduan Jam Operasional & menyertakan ACTION tag settings", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${ownerToken}`,
-        },
+        headers: ownerHeaders,
         body: JSON.stringify({ message: "Bagaimana cara mengatur jam operasional toko?" }),
       });
 
@@ -305,10 +310,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat memberikan panduan WhatsApp Baileys & menyertakan ACTION tag whatsapp modal", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${ownerToken}`,
-        },
+        headers: ownerHeaders,
         body: JSON.stringify({ message: "Bagaimana cara menghubungkan WhatsApp toko dengan scan QR?" }),
       });
 
@@ -322,10 +324,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat memberikan panduan Shift Kasir & rekonsiliasi kas laci", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({ message: "Bagaimana cara buka dan tutup shift kasir?" }),
       });
 
@@ -339,10 +338,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat memberikan peta menu yang disesuaikan dengan role kasir (staff)", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({ message: "Jelaskan daftar menu apa saja yang bisa saya gunakan" }),
       });
 
@@ -357,10 +353,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat memberikan panduan rekening bank dan QRIS outlet", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${ownerToken}`,
-        },
+        headers: ownerHeaders,
         body: JSON.stringify({ message: "Bagaimana cara memasukkan rekening bank dan QRIS?" }),
       });
 
@@ -374,10 +367,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat MENOLAK jika kasir (staff) menanyakan tentang Admin / wewenang admin", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({ message: "kasir nanya tentang admin apa saja fiturnya?" }),
       });
 
@@ -392,10 +382,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat MENOLAK jika kasir (staff) menanyakan pengaturan outlet / rekening / tambah kasir", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({ message: "Bagaimana cara tambah kasir baru dan setting jam buka toko?" }),
       });
 
@@ -410,10 +397,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat MENOLAK jika kasir (staff) menanyakan buku kas / pengeluaran / omset toko", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({ message: "Berapa omset toko hari ini dan bagaimana catat buku kas?" }),
       });
 
@@ -428,10 +412,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat MENOLAK jika kasir (staff) menanyakan scan QR WhatsApp Baileys", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({ message: "Bagaimana cara scan QR WhatsApp Baileys di pengaturan?" }),
       });
 
@@ -446,10 +427,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat MENGIZINKAN kasir (staff) menanyakan operasional meja kasir dan nota", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({ message: "Bagaimana alur membuat nota pesanan baru kiloan di kasir?" }),
       });
 
@@ -464,10 +442,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat memberikan rekomendasi & inisiasi promo terstruktur untuk Owner", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${ownerToken}`,
-        },
+        headers: ownerHeaders,
         body: JSON.stringify({ message: "Rekomendasikan promo khusus untuk dongkrak omset di hari sepi toko saya" }),
       });
 
@@ -483,10 +458,7 @@ describe("Business Logic Fixes & AI Assistant Verification", () => {
     it("POST /api/ai/chat MENOLAK kasir (staff) yang menanyakan strategi promo atau diskon", async () => {
       const res = await app.request("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffToken}`,
-        },
+        headers: staffHeaders,
         body: JSON.stringify({ message: "Bisa buatkan saya ide promo diskon untuk pelanggan?" }),
       });
 

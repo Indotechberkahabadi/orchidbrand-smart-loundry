@@ -21,6 +21,9 @@ import {
 } from "lucide-react";
 import WhatsAppIcon from "../common/WhatsAppIcon";
 import { ModalWrapper } from "../common/ModalWrapper";
+import { OrderFinancialModal } from "../modals/OrderFinancialModal";
+import { canReceiveOrderPayment, orderPaymentLabel } from "../../utils/orderCash";
+import { WIB_TIME_ZONE } from "../../utils/businessDate";
 import { Order, OrderStatus, DateFilterPreset, Role, Tenant } from "../../types";
 import {
   ShadcnDataTable,
@@ -28,6 +31,7 @@ import {
   filterByDatePreset,
 } from "../common/ShadcnDataTable";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
+import { FilterChoiceGroup, FilterPanel } from "../common/FilterPanel";
 import { DonutChart, BarChart, StatProgressBar } from "../common/Charts";
 import { DashboardPeriod, generateVolumeData } from "../../utils/dashboardPeriodUtils";
 
@@ -37,7 +41,9 @@ interface OrdersTabProps {
   currentUserRole?: Role;
   onOpenOrderModal: () => void;
   onUpdateStatus: (orderId: string, status: string) => void;
-  onUpdatePayment: (orderId: string, paymentStatus: string, paymentMethod?: string) => void;
+  onUpdatePayment: (orderId: string, paymentStatus: string, paymentMethod?: string) => Promise<boolean>;
+  onRefreshOrders: () => Promise<unknown>;
+  onReplaceOrder: (order: Order) => void;
   getWaLink: (order: Order) => string;
   onOpenReceiptModal: (order: Order) => void;
   onOpenEditOrderModal: (order: Order) => void;
@@ -65,6 +71,8 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   onOpenOrderModal,
   onUpdateStatus,
   onUpdatePayment,
+  onRefreshOrders,
+  onReplaceOrder,
   getWaLink,
   onOpenReceiptModal,
   onOpenEditOrderModal,
@@ -83,6 +91,8 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   const [paymentFilter, setPaymentFilter] = useState<string>("all");
   const [tenantFilter, setTenantFilter] = useState<string>("all");
   const [quickPayOrder, setQuickPayOrder] = useState<Order | null>(null);
+  const [financialOrder, setFinancialOrder] = useState<Order | null>(null);
+  const [savingPayment, setSavingPayment] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(true);
 
   // Status distribution for cashier
@@ -153,7 +163,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         ? ["process", "pending", "washing", "drying_ironing"].includes(order.status)
         : order.status === statusFilter;
 
-    const matchPayment = paymentFilter === "all" || order.paymentStatus === paymentFilter;
+    const matchPayment = paymentFilter === "all" || (paymentFilter === "review" ? !!order.paymentNeedsReview : order.paymentStatus === paymentFilter);
     const matchDate = filterByDatePreset(order.createdAt, datePreset);
     const matchTenant = tenantFilter === "all" || order.tenantId === tenantFilter;
 
@@ -178,7 +188,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
               )}
             </div>
             <div className="text-[10px] text-zinc-400 mt-0.5">
-              {new Date(order.createdAt).toLocaleDateString("id-ID", {
+              {new Date(order.createdAt).toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE,
                 day: "numeric",
                 month: "short",
                 hour: "2-digit",
@@ -194,7 +204,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
               >
                 <Clock className="w-2.5 h-2.5 shrink-0" />
                 <span>
-                  SLA: {new Date(order.estimatedCompletionAt).toLocaleDateString("id-ID", {
+                  SLA: {new Date(order.estimatedCompletionAt).toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE,
                     day: "numeric",
                     month: "short",
                     hour: "2-digit",
@@ -284,42 +294,23 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
       id: "payment",
       header: "Pembayaran",
       className: "whitespace-nowrap min-w-[110px]",
-      cell: (order) =>
-        isSuperAdmin || order.status === "completed" ? (
-          <span
-            className={`inline-flex items-center justify-center text-[10px] font-semibold px-2.5 py-1 rounded-full select-none whitespace-nowrap ${
-              order.paymentStatus === "paid" || order.status === "completed"
-                ? "text-emerald-700 bg-emerald-50 border border-emerald-200"
-                : "text-amber-700 bg-amber-50 border border-amber-200"
-            }`}
-          >
-            {order.paymentStatus === "paid" || order.status === "completed" ? "Lunas" : "Belum Lunas"}
-          </span>
-        ) : order.paymentStatus === "paid" ? (
-          <button
-            type="button"
-            onClick={() => setQuickPayOrder(order)}
-            className="inline-flex items-center justify-center text-[10px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-full transition cursor-pointer whitespace-nowrap"
-            title="Ubah status bayar"
-          >
-            {order.paymentMethod === "qris"
-              ? "Lunas (QRIS) ▾"
-              : order.paymentMethod === "transfer"
-              ? "Lunas (Transfer) ▾"
-              : order.paymentMethod === "ewallet"
-              ? "Lunas (E-Wallet) ▾"
-              : "Lunas (Tunai) ▾"}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setQuickPayOrder(order)}
-            className="inline-flex items-center justify-center text-[10px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-full transition cursor-pointer whitespace-nowrap"
-            title="Ubah status bayar"
-          >
-            Belum Lunas
-          </button>
-        ),
+      cell: (order) => {
+        const canPay = !isSuperAdmin && canReceiveOrderPayment(order);
+        const canReview = currentUserRole === "tenant_owner" && (order.paymentStatus !== "unpaid" || order.paymentNeedsReview);
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <span className="text-xs font-semibold text-zinc-700">{orderPaymentLabel(order)}</span>
+            {canPay && <button type="button" onClick={() => setQuickPayOrder(order)}
+              className="min-h-9 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-blue-900 hover:bg-blue-100 focus-visible:ring-2 focus-visible:ring-blue-600">
+              Catat Bayar
+            </button>}
+            {canReview && <button type="button" onClick={() => setFinancialOrder(order)}
+              className="min-h-8 rounded-lg px-2 text-xs font-semibold text-blue-800 hover:bg-blue-50">
+              {order.paymentNeedsReview ? "Rekonsiliasi" : "Lihat transaksi"}
+            </button>}
+          </div>
+        );
+      },
     },
     {
       id: "status",
@@ -359,7 +350,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 
         return (
           <div className="flex items-center gap-1.5 whitespace-nowrap min-w-[115px]">
-            {order.status === "completed" ? (
+            {order.status === "cancelled" ? <span className="text-xs text-zinc-600">Dibatalkan</span> : order.status === "completed" ? (
               <div
                 className="inline-flex items-center justify-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 select-none whitespace-nowrap shrink-0"
                 title="Pesanan Selesai (Terkunci)"
@@ -383,7 +374,6 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                 <option value="process">Diproses</option>
                 <option value="ready">Siap Diambil</option>
                 <option value="completed">Selesai</option>
-                <option value="cancelled">Dibatalkan</option>
               </select>
             )}
             {isOrderOverdue(order) && (
@@ -406,26 +396,11 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         <div className="flex items-center justify-end gap-1.5">
           <button type="button" onClick={() => onOpenReceiptModal(order)} title="Lihat / Cetak Nota" aria-label={`Lihat / Cetak Nota ${order.invoiceNo}`} className="p-1.5 rounded-lg text-zinc-600 hover:text-blue-700 hover:bg-blue-50 border border-zinc-200 transition"><Printer className="w-3.5 h-3.5" /></button>
           {/* Edit Data Pesanan (Khusus Operasional Kasir) */}
-          {!isSuperAdmin && (
-            order.status === "completed" ? (
-              <button
-                type="button"
-                disabled
-                className="p-1.5 rounded-lg text-zinc-300 bg-zinc-50 border border-zinc-200 cursor-not-allowed"
-                title="Pesanan Selesai (Terkunci)"
-              >
-                <Lock className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onOpenEditOrderModal(order)}
-                className="p-1.5 rounded-lg text-zinc-600 hover:text-amber-700 hover:bg-amber-50 border border-zinc-200 transition cursor-pointer"
-                title="Edit Pesanan"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-              </button>
-            )
+          {!isSuperAdmin && order.status !== "completed" && order.status !== "cancelled" && order.paymentStatus === "unpaid" && (
+            <button type="button" onClick={() => onOpenEditOrderModal(order)}
+              className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-amber-50" title="Edit Pesanan">
+              <Edit3 className="h-4 w-4" />
+            </button>
           )}
 
           {/* WhatsApp Notification: Siap Diambil / Konfirmasi Pesanan */}
@@ -482,29 +457,25 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
             </button>
           )}
 
-          {/* Batalkan atau Hapus Pesanan (Khusus Operasional Kasir - Hapus dilarang untuk Staff) */}
-          {!isSuperAdmin && (
-            order.status === "completed" ? null : order.status !== "cancelled" ? (
-              <button
-                type="button"
-                onClick={() => onCancelOrder(order)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 border border-zinc-200 transition cursor-pointer"
-                title="Batalkan Pesanan"
-              >
-                <XCircle className="w-3.5 h-3.5" />
+          {!isSuperAdmin && order.status !== "cancelled" &&
+            (currentUserRole === "tenant_owner" || (order.paymentStatus === "unpaid" && order.status !== "completed")) && (
+              <button type="button" onClick={() => onCancelOrder(order)}
+                className="rounded-lg border border-zinc-200 p-1.5 text-rose-700 hover:bg-rose-50" title="Batalkan Pesanan">
+                <XCircle className="h-4 w-4" />
               </button>
-            ) : (
-              currentUserRole !== "staff" && (
-                <button
-                  type="button"
-                  onClick={() => onDeleteOrder(order.id)}
-                  className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 border border-rose-200 transition cursor-pointer"
-                  title="Hapus Pesanan (Khusus Owner)"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )
-            )
+            )}
+          {currentUserRole === "tenant_owner" && order.status === "cancelled" &&
+            order.paymentStatus === "unpaid" && !order.replacesOrderId && (
+              <button type="button" onClick={() => onDeleteOrder(order.id)}
+                className="rounded-lg border border-zinc-200 p-1.5 text-rose-700 hover:bg-rose-50" title="Hapus Pesanan">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          {currentUserRole === "tenant_owner" && order.paymentStatus === "refunded" && !order.replacementOrderId && (
+            <button type="button" onClick={() => onReplaceOrder(order)}
+              className="min-h-8 rounded-lg border border-zinc-200 px-2 text-xs font-semibold hover:bg-zinc-50">
+              Nota Pengganti
+            </button>
           )}
         </div>
       ),
@@ -714,51 +685,95 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         searchPlaceholder="Cari pesanan..."
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        datePreset={datePreset}
-        onDatePresetChange={setDatePreset}
+        paginationResetKey={JSON.stringify({
+          datePreset,
+          statusFilter,
+          paymentFilter,
+          tenantFilter,
+        })}
         customFilters={
-          <div className="flex items-center gap-2 flex-wrap">
+          <FilterPanel
+            title="Filter pesanan"
+            activeCount={
+              [
+                datePreset !== "all",
+                statusFilter !== "all",
+                paymentFilter !== "all",
+                isSuperAdmin && tenants.length > 0 && tenantFilter !== "all",
+              ].filter(Boolean).length
+            }
+            onReset={() => {
+              setDatePreset("all");
+              setStatusFilter("all");
+              setPaymentFilter("all");
+              setTenantFilter("all");
+            }}
+          >
+            <FilterChoiceGroup
+              legend="Periode"
+              type="radio"
+              options={[
+                { value: "all", label: "Semua waktu" },
+                { value: "today", label: "Hari ini" },
+                { value: "this_week", label: "Minggu ini" },
+                { value: "this_month", label: "Bulan ini" },
+                { value: "this_year", label: "Tahun ini" },
+              ]}
+              selected={[datePreset]}
+              onChange={(val) => setDatePreset(val as DateFilterPreset)}
+              columns="grid-cols-2 sm:grid-cols-3"
+            />
+
+            <div className="grid gap-4 border-t border-zinc-200 pt-4 sm:grid-cols-2">
+              <FilterChoiceGroup
+                legend="Status pesanan"
+                type="radio"
+                options={[
+                  { value: "all", label: "Semua status" },
+                  { value: "late_sla", label: "Telat SLA" },
+                  { value: "overdue", label: "Menginap (> 3 hari)" },
+                  { value: "process", label: "Diproses" },
+                  { value: "ready", label: "Siap diambil" },
+                  { value: "completed", label: "Selesai" },
+                  { value: "cancelled", label: "Dibatalkan" },
+                ]}
+                selected={[statusFilter]}
+                onChange={(val) => setStatusFilter(val)}
+              />
+
+              <FilterChoiceGroup
+                legend="Status pembayaran"
+                type="radio"
+                options={[
+                  { value: "all", label: "Semua pembayaran" },
+                  { value: "unpaid", label: "Belum lunas" },
+                  { value: "paid", label: "Lunas" },
+                  { value: "refunded", label: "Refund" },
+                  ...(currentUserRole === "tenant_owner"
+                    ? [{ value: "review", label: "Perlu rekonsiliasi" }]
+                    : []),
+                ]}
+                selected={[paymentFilter]}
+                onChange={(val) => setPaymentFilter(val)}
+              />
+            </div>
+
             {isSuperAdmin && tenants.length > 0 && (
-              <select
-                value={tenantFilter}
-                onChange={(e) => setTenantFilter(e.target.value)}
-                className="py-1.5 px-2.5 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-zinc-900 transition"
-              >
-                <option value="all">Semua Cabang</option>
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.outletName}
-                  </option>
-                ))}
-              </select>
+              <div className="border-t border-zinc-200 pt-4">
+                <FilterChoiceGroup
+                  legend="Cabang"
+                  type="radio"
+                  options={[
+                    { value: "all", label: "Semua cabang" },
+                    ...tenants.map((t) => ({ value: t.id, label: t.outletName })),
+                  ]}
+                  selected={[tenantFilter]}
+                  onChange={(val) => setTenantFilter(val)}
+                  columns="grid-cols-1 sm:grid-cols-2"
+                />
+              </div>
             )}
-
-            {/* Status Filter */}
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="py-1.5 px-2.5 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-zinc-900 transition"
-            >
-              <option value="all">Semua Status</option>
-              <option value="late_sla">Telat SLA ⚠️</option>
-              <option value="overdue">Menginap</option>
-              <option value="process">Diproses</option>
-              <option value="ready">Siap Diambil</option>
-              <option value="completed">Selesai</option>
-              <option value="cancelled">Dibatalkan</option>
-            </select>
-
-            {/* Payment Filter */}
-            <select
-              value={paymentFilter}
-              onChange={(e) => setPaymentFilter(e.target.value)}
-              className="py-1.5 px-2.5 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-zinc-900 transition"
-            >
-              <option value="all">Semua Pembayaran</option>
-              <option value="unpaid">Belum Lunas</option>
-              <option value="paid">Lunas</option>
-            </select>
-          </div>
+          </FilterPanel>
         }
         emptyMessage="Tidak ada pesanan yang sesuai."
         emptyContent={
@@ -775,102 +790,32 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         initialPageSize={10}
       />
 
-      {/* Modal Pelunasan Cepat Kasir */}
-      <ModalWrapper isOpen={!!quickPayOrder} onClose={() => setQuickPayOrder(null)} maxWidth="max-w-sm">
+      <ModalWrapper isOpen={!!quickPayOrder} onClose={() => !savingPayment && setQuickPayOrder(null)} maxWidth="max-w-sm">
         {quickPayOrder && (
-          <div className="bg-white rounded-2xl w-full p-4 sm:p-5 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 mb-3">
-              <div>
-                <h4 className="font-extrabold text-sm text-slate-950">Pelunasan Tagihan</h4>
-                <p className="text-[11px] font-mono text-slate-500 font-semibold">{quickPayOrder.invoiceNo}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQuickPayOrder(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer transition-colors"
-                title="Tutup"
-              >
-                <X className="w-4 h-4" />
-              </button>
+          <div role="dialog" aria-modal="true" aria-label="Catat pembayaran" className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold">Catat pembayaran</h4>
+              <button type="button" aria-label="Tutup" disabled={savingPayment} onClick={() => setQuickPayOrder(null)}
+                className="min-h-9 rounded-lg p-2 hover:bg-zinc-100"><X className="h-4 w-4" /></button>
             </div>
-
-            <div className="p-3 bg-slate-50 rounded-xl mb-3 border border-slate-100 flex justify-between items-center text-xs">
-              <div>
-                <span className="text-slate-500 text-[11px] block">Pelanggan:</span>
-                <span className="font-bold text-slate-900">{quickPayOrder.customer?.name || "Pelanggan Umum"}</span>
-              </div>
-              <div className="text-right">
-                <span className="text-slate-500 text-[11px] block">Total:</span>
-                <span className="font-black text-slate-950 text-sm font-mono">
-                  Rp {quickPayOrder.totalAmount.toLocaleString("id-ID")}
-                </span>
-              </div>
+            <p className="break-all text-xs text-zinc-600">{quickPayOrder.invoiceNo}</p>
+            <p className="text-lg font-semibold">Rp {quickPayOrder.totalAmount.toLocaleString("id-ID")}</p>
+            <div className="grid grid-cols-2 gap-2">
+              {Object.entries({ cash: "Tunai", qris: "QRIS", transfer: "Transfer", ewallet: "E-Wallet" }).map(([method, label]) => (
+                <button type="button" key={method} disabled={savingPayment} onClick={async () => {
+                  setSavingPayment(true);
+                  try {
+                    if (await onUpdatePayment(quickPayOrder.id, "paid", method)) setQuickPayOrder(null);
+                  } finally { setSavingPayment(false); }
+                }} className="min-h-10 rounded-lg border border-blue-200 px-3 text-sm font-semibold text-blue-900 hover:bg-blue-50 disabled:opacity-60">{label}</button>
+              ))}
             </div>
-
-            {quickPayOrder.paymentStatus !== "paid" ? (
-              <div className="space-y-2">
-                <span className="text-xs font-semibold text-slate-700 block">Metode Pembayaran:</span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdatePayment(quickPayOrder.id, "paid", "cash");
-                      setQuickPayOrder(null);
-                    }}
-                    className="py-2 px-1 text-center bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-xl font-bold text-xs transition cursor-pointer"
-                  >
-                    Tunai
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdatePayment(quickPayOrder.id, "paid", "qris");
-                      setQuickPayOrder(null);
-                    }}
-                    className="py-2 px-1 text-center bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-800 rounded-xl font-bold text-xs transition cursor-pointer"
-                  >
-                    QRIS
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdatePayment(quickPayOrder.id, "paid", "transfer");
-                      setQuickPayOrder(null);
-                    }}
-                    className="py-2 px-1 text-center bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-800 rounded-xl font-bold text-xs transition cursor-pointer"
-                  >
-                    Transfer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdatePayment(quickPayOrder.id, "paid", "ewallet");
-                      setQuickPayOrder(null);
-                    }}
-                    className="py-2 px-1 text-center bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-800 rounded-xl font-bold text-xs transition cursor-pointer"
-                  >
-                    E-Wallet
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2 pt-1">
-                <p className="text-xs text-slate-600">Pesanan ini sudah tercatat <b>Lunas</b>.</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUpdatePayment(quickPayOrder.id, "unpaid");
-                    setQuickPayOrder(null);
-                  }}
-                  className="w-full py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl font-bold text-xs transition cursor-pointer"
-                >
-                  Ubah Belum Lunas
-                </button>
-              </div>
-            )}
+            {savingPayment && <p role="status" className="text-sm text-zinc-600">Mencatat pembayaran…</p>}
           </div>
         )}
       </ModalWrapper>
+      {financialOrder && <OrderFinancialModal key={financialOrder.id} order={financialOrder}
+        onSaved={onRefreshOrders} onClose={() => setFinancialOrder(null)} />}
     </div>
   );
 };

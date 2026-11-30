@@ -108,16 +108,16 @@ export const ShiftHistorySection: React.FC<ShiftHistorySectionProps> = ({ tenant
                 {paginatedShifts.map((s) => {
                   const isOpen = s.status === "open";
                   const discrepancy = s.discrepancy || 0;
-                  const openedDate = new Date(s.openedAt).toLocaleDateString("id-ID", {
+                  const openedDate = new Date(s.openedAt).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta",
                     day: "numeric",
                     month: "short",
                   });
-                  const openedTime = new Date(s.openedAt).toLocaleTimeString("id-ID", {
+                  const openedTime = new Date(s.openedAt).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta",
                     hour: "2-digit",
                     minute: "2-digit",
                   });
                   const closedTime = s.closedAt
-                    ? new Date(s.closedAt).toLocaleTimeString("id-ID", {
+                    ? new Date(s.closedAt).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta",
                         hour: "2-digit",
                         minute: "2-digit",
                       })
@@ -155,7 +155,7 @@ export const ShiftHistorySection: React.FC<ShiftHistorySectionProps> = ({ tenant
                         Rp {s.startingCash.toLocaleString("id-ID")}
                       </td>
                       <td className="py-3 px-3 text-right font-medium text-emerald-600">
-                        + Rp {s.systemCashTotal.toLocaleString("id-ID")}
+                        {s.systemCashTotal >= 0 ? "+" : "−"} Rp {Math.abs(s.systemCashTotal).toLocaleString("id-ID")}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-zinc-900">
                         {s.actualCashTotal !== null && s.actualCashTotal !== undefined

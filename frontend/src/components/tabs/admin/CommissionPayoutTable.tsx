@@ -6,10 +6,10 @@ import {
   XCircle,
   Clock,
   ArrowUpRight,
-  Filter,
   CreditCard,
 } from "lucide-react";
 import { MarketingCommission } from "../../../types";
+import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 
 interface CommissionPayoutTableProps {
   commissions: MarketingCommission[];
@@ -65,32 +65,42 @@ export const CommissionPayoutTable: React.FC<CommissionPayoutTableProps> = ({
   return (
     <div className="space-y-4">
       {/* Search & Filter */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
+        <div className="relative flex-1 sm:max-w-xs">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari tim marketing atau kode referral..."
-            className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3.5 py-2 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full min-h-[44px] sm:min-h-[36px] bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3.5 py-2 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <Filter className="w-3.5 h-3.5 text-slate-400" />
-          <span className="text-xs text-slate-500 font-medium">Status Insentif:</span>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+          <span className="text-[11px] font-medium text-slate-500">
+            {filtered.length} riwayat
+          </span>
+
+          <FilterPanel
+            title="Filter insentif"
+            activeCount={statusFilter !== "all" ? 1 : 0}
+            onReset={() => setStatusFilter("all")}
           >
-            <option value="all">Semua Status</option>
-            <option value="pending">Menunggu Review</option>
-            <option value="approved">Disetujui (Siap Cair)</option>
-            <option value="paid">Sudah Ditransfer</option>
-            <option value="rejected">Ditolak</option>
-          </select>
+            <FilterChoiceGroup
+              legend="Status insentif"
+              type="radio"
+              options={[
+                { value: "all", label: "Semua status" },
+                { value: "pending", label: "Menunggu review" },
+                { value: "approved", label: "Disetujui (Siap cair)" },
+                { value: "paid", label: "Sudah ditransfer" },
+                { value: "rejected", label: "Ditolak" },
+              ]}
+              selected={[statusFilter]}
+              onChange={(val) => setStatusFilter(val)}
+            />
+          </FilterPanel>
         </div>
       </div>
 

@@ -1,37 +1,108 @@
-import { describe, it, expect, beforeAll } from "bun:test";
-import { app } from "./index";
-import { signToken } from "./middleware/auth";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import { app, initializeApplication } from "./index";
+import { db } from "./db/index";
+import { tenants, users } from "./db/schema";
+import { cleanupTestEntities, ensureTestBaseline, sessionHeaders } from "./test/testAuth";
 
 describe("Core API Security & Authentication Tests (P0 Hardening)", () => {
-  let superadminToken: string;
-  let tenantOwnerTokenA: string;
-  let tenantOwnerTokenB: string;
-  let staffTokenA: string;
+  let tenantOwnerHeadersA: Record<string, string>;
+  let tenantOwnerHeadersB: Record<string, string>;
+  let staffHeadersA: Record<string, string>;
+
+  const testUserIds = [
+    "user-superadmin-sec",
+    "user-owner-a",
+    "user-owner-b",
+    "user-staff-a",
+  ];
+  const testTenantIds = ["tenant-sec-a", "tenant-sec-b"];
 
   beforeAll(async () => {
-    superadminToken = await signToken({
-      userId: "user-superadmin-sec",
-      role: "superadmin",
-      tenantId: null,
-    });
+    await ensureTestBaseline();
+    await initializeApplication(false);
+    await cleanupTestEntities({ userIds: testUserIds, tenantIds: testTenantIds });
 
-    tenantOwnerTokenA = await signToken({
-      userId: "user-owner-a",
-      role: "tenant_owner",
-      tenantId: "tenant-sec-a",
+    const passHash = await Bun.password.hash("SecTest!2026", {
+      algorithm: "bcrypt",
+      cost: 4,
     });
+    const futureDate = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
 
-    tenantOwnerTokenB = await signToken({
-      userId: "user-owner-b",
-      role: "tenant_owner",
-      tenantId: "tenant-sec-b",
-    });
+    await db.insert(users).values([
+      {
+        id: "user-superadmin-sec",
+        name: "Sec Admin",
+        email: "sec-admin@test.com",
+        passwordHash: passHash,
+        role: "superadmin",
+        status: "active",
+        tier: "pro",
+      },
+      {
+        id: "user-owner-a",
+        name: "Sec Owner A",
+        email: "sec-owner-a@test.com",
+        passwordHash: passHash,
+        role: "tenant_owner",
+        status: "active",
+        tenantId: "tenant-sec-a",
+        tier: "premium",
+        subscriptionUntil: futureDate,
+      },
+      {
+        id: "user-owner-b",
+        name: "Sec Owner B",
+        email: "sec-owner-b@test.com",
+        passwordHash: passHash,
+        role: "tenant_owner",
+        status: "active",
+        tenantId: "tenant-sec-b",
+        tier: "pro",
+        subscriptionUntil: futureDate,
+      },
+      {
+        id: "user-staff-a",
+        name: "Sec Staff A",
+        email: "sec-staff-a@test.com",
+        passwordHash: passHash,
+        role: "staff",
+        status: "active",
+        tenantId: "tenant-sec-a",
+        tier: "premium",
+        subscriptionUntil: futureDate,
+      },
+    ]);
 
-    staffTokenA = await signToken({
-      userId: "user-staff-a",
-      role: "staff",
-      tenantId: "tenant-sec-a",
-    });
+    await db.insert(tenants).values([
+      {
+        id: "tenant-sec-a",
+        userId: "user-owner-a",
+        outletName: "Sec Laundry A",
+        phone: "08120000001",
+        address: "Jl. Sec A",
+        status: "active",
+        tier: "premium",
+        subscriptionUntil: futureDate,
+      },
+      {
+        id: "tenant-sec-b",
+        userId: "user-owner-b",
+        outletName: "Sec Laundry B",
+        phone: "08120000002",
+        address: "Jl. Sec B",
+        status: "active",
+        tier: "pro",
+        subscriptionUntil: futureDate,
+      },
+    ]);
+
+    tenantOwnerHeadersA = await sessionHeaders("user-owner-a");
+    tenantOwnerHeadersB = await sessionHeaders("user-owner-b");
+    staffHeadersA = await sessionHeaders("user-staff-a");
+  }, 30000);
+
+  afterAll(async () => {
+    await cleanupTestEntities({ userIds: testUserIds, tenantIds: testTenantIds });
   });
 
   describe("1. Public vs Protected Endpoints (Zero Auth Prevention)", () => {
@@ -126,10 +197,7 @@ describe("Core API Security & Authentication Tests (P0 Hardening)", () => {
     it("BOLA / Cross-tenant: Tenant Owner B cannot send WA using Tenant A's session", async () => {
       const res = await app.request("/api/whatsapp/send", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${tenantOwnerTokenB}`,
-        },
+        headers: tenantOwnerHeadersB,
         body: JSON.stringify({
           phone: "08123456789",
           message: "test message",
@@ -144,10 +212,7 @@ describe("Core API Security & Authentication Tests (P0 Hardening)", () => {
     it("RBAC: Staff cannot alter WhatsApp mode (/mode)", async () => {
       const res = await app.request("/api/whatsapp/mode", {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${staffTokenA}`,
-        },
+        headers: staffHeadersA,
         body: JSON.stringify({
           tenantId: "tenant-sec-a",
           waMode: "baileys",
@@ -160,14 +225,14 @@ describe("Core API Security & Authentication Tests (P0 Hardening)", () => {
   describe("3. Role-Based Access Control (RBAC)", () => {
     it("Staff cannot access confidential expenses (GET /api/expenses)", async () => {
       const res = await app.request("/api/expenses", {
-        headers: { Authorization: `Bearer ${staffTokenA}` },
+        headers: staffHeadersA,
       });
       expect(res.status).toBe(403);
     });
 
     it("Staff cannot access cashflow statistics (GET /api/stats/cashflow)", async () => {
       const res = await app.request("/api/stats/cashflow", {
-        headers: { Authorization: `Bearer ${staffTokenA}` },
+        headers: staffHeadersA,
       });
       expect(res.status).toBe(403);
     });
@@ -175,7 +240,7 @@ describe("Core API Security & Authentication Tests (P0 Hardening)", () => {
     it("Staff cannot delete an order (DELETE /api/orders/:id)", async () => {
       const res = await app.request("/api/orders/ord-fake-id", {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${staffTokenA}` },
+        headers: staffHeadersA,
       });
       expect(res.status).toBe(403);
       const json = await res.json();
@@ -184,14 +249,14 @@ describe("Core API Security & Authentication Tests (P0 Hardening)", () => {
 
     it("Staff cannot access all tenants list (GET /api/tenants)", async () => {
       const res = await app.request("/api/tenants", {
-        headers: { Authorization: `Bearer ${staffTokenA}` },
+        headers: staffHeadersA,
       });
       expect(res.status).toBe(403);
     });
 
     it("Tenant Owner cannot access all tenants list (GET /api/tenants)", async () => {
       const res = await app.request("/api/tenants", {
-        headers: { Authorization: `Bearer ${tenantOwnerTokenA}` },
+        headers: tenantOwnerHeadersA,
       });
       expect(res.status).toBe(403);
     });
@@ -199,10 +264,7 @@ describe("Core API Security & Authentication Tests (P0 Hardening)", () => {
     it("Tenant Owner cannot extend subscription (POST /api/users/:id/extend)", async () => {
       const res = await app.request("/api/users/user-owner-a/extend", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${tenantOwnerTokenA}`,
-        },
+        headers: tenantOwnerHeadersA,
         body: JSON.stringify({ days: 30 }),
       });
       expect(res.status).toBe(403);

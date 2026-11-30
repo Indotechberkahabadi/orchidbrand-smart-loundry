@@ -153,9 +153,34 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
     }
   }, [currentUser?.role]);
 
-  // Order status update
-  const handleUpdateStatus = async (orderId: string, newStatus: string) => {
+  const askOwnerReason = async (title: string, detail: string) => {
+    let reason = "";
+    const accepted = await confirm({
+      title,
+      description: <div className="space-y-2">
+        <p>{detail}</p>
+        <label className="block text-sm font-medium">Alasan
+          <textarea required rows={2} maxLength={1000} onChange={event => { reason = event.target.value.trim(); }}
+            className="mt-1 block w-full rounded-lg border border-zinc-300 p-2" />
+        </label>
+      </div>,
+      confirmText: "Simpan", cancelText: "Kembali", variant: "warning",
+    });
+    if (accepted && reason.length < 3) toast.error("Alasan wajib diisi", "Isi alasan minimal tiga karakter.");
+    return accepted && reason.length >= 3 ? reason : null;
+  };
+
+  const handleUpdateStatus = async (orderId: string, newStatus: string, reason?: string) => {
     const targetOrder = orders.find((o) => o.id === orderId);
+    if (newStatus === "completed" && targetOrder?.paymentStatus === "unpaid" && !reason) {
+      if (currentUser?.role !== "tenant_owner") {
+        toast.error("Nota Belum Lunas", "Catat pembayaran atau minta Owner menyetujui serah terima dengan piutang.");
+        return;
+      }
+      const approved = await askOwnerReason("Serahkan dengan piutang?", "Nota tetap Belum Lunas sampai pembayaran diterima.");
+      if (!approved) return;
+      reason = approved;
+    }
     const statusLabels: Record<string, string> = {
       process: "Diproses",
       ready: "Siap Diambil",
@@ -171,7 +196,7 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
       const res = await fetch(`${API_BASE}/orders/${orderId}/status`, {
         method: "PATCH",
         headers: authHeaders(),
-        body: JSON.stringify({ status: newStatus }),
+        body: JSON.stringify({ status: newStatus, reason }),
       });
       const data = await res.json();
       if (data.success) {
@@ -204,36 +229,26 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
     }
   };
 
-  // Payment update
   const handleUpdatePayment = async (
     orderId: string,
     paymentStatus: string,
     paymentMethod = "cash"
-  ) => {
-    const targetOrder = orders.find((o) => o.id === orderId);
+  ): Promise<boolean> => {
     try {
-      const res = await fetch(`${API_BASE}/orders/${orderId}/payment`, {
-        method: "PATCH",
-        headers: authHeaders(),
-        body: JSON.stringify({ paymentStatus, paymentMethod }),
+      const response = await fetch(API_BASE + "/orders/" + encodeURIComponent(orderId) + "/payment", {
+        method: "PATCH", headers: authHeaders(), body: JSON.stringify({ paymentStatus, paymentMethod }),
       });
-      const data = await res.json();
-      if (data.success) {
-        fetchData();
-        toast.success(
-          "Pembayaran Berhasil Dicatat",
-          targetOrder
-            ? `Pesanan ${targetOrder.invoiceNo} telah ditandai Lunas (${paymentMethod})`
-            : `Status pembayaran diubah ke Lunas (${paymentMethod})`
-        );
-      } else {
-        toast.error("Gagal Update Pembayaran", data.message || "Terjadi kesalahan pada server");
-      }
-    } catch (err: any) {
-      console.error("Update payment error:", err);
-      toast.error("Kesalahan Jaringan", err.message || "Gagal menghubungi server");
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || "Pembayaran belum dapat disimpan.");
+      await fetchData();
+      toast.success("Pembayaran Dicatat", "Nota sudah lunas.");
+      return true;
+    } catch (error) {
+      toast.error("Gagal Mencatat Pembayaran", error instanceof Error ? error.message : "Coba lagi.");
+      return false;
     }
   };
+
 
   // Create Order
   const handleCreateOrder = async (orderData: {
@@ -254,7 +269,8 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
     paymentMethod: string;
     notes?: string;
     estimatedCompletionAt?: string;
-  }) => {
+    replacesOrderId?: string;
+  }): Promise<boolean> => {
     const totalAmount =
       orderData.totalAmount !== undefined
         ? orderData.totalAmount
@@ -279,18 +295,20 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
           : "";
         toast.success(
           "Pesanan Berhasil Dibuat",
-          `Nota ${data.data?.invoiceNo || ""} sebesar Rp ${totalAmount.toLocaleString("id-ID")} telah tercatat.${waNote}`
+          `Nota ${data.data?.invoiceNo || ""} sebesar Rp ${Number(data.data?.totalAmount ?? totalAmount).toLocaleString("id-ID")} telah tercatat.${waNote}`
         );
+        return true;
       } else {
         toast.error("Gagal Membuat Order", data.message || "Terjadi kesalahan pada server");
       }
     } catch (err: any) {
       toast.error("Kesalahan Jaringan", err.message || "Gagal menghubungi server");
     }
+    return false;
   };
 
   // Update Order Details
-  const handleUpdateOrder = async (orderId: string, updatedData: any) => {
+  const handleUpdateOrder = async (orderId: string, updatedData: unknown): Promise<boolean> => {
     try {
       const res = await fetch(`${API_BASE}/orders/${orderId}`, {
         method: "PUT",
@@ -301,50 +319,34 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
       if (data.success) {
         fetchData();
         toast.success("Pesanan Diperbarui", "Perubahan rincian pesanan kasir berhasil disimpan.");
+        return true;
       } else {
         toast.error("Gagal Memperbarui Pesanan", data.message || "Terjadi kesalahan pada server");
       }
     } catch (err: any) {
       toast.error("Kesalahan Jaringan", err.message || "Gagal menghubungi server");
     }
+    return false;
   };
 
-  // Cancel Order
   const handleCancelOrder = async (order: Order) => {
-    const confirmed = await confirm({
-      title: "Batalkan Pesanan?",
-      description: (
-        <span>
-          Apakah Anda yakin ingin membatalkan pesanan <strong>{order.invoiceNo}</strong> (
-          {order.customer?.name || "Pelanggan Umum"})? Status cucian akan diubah menjadi{" "}
-          <strong className="text-rose-600 font-semibold">Dibatalkan</strong> dan tidak dihitung ke
-          omset aktif.
-        </span>
-      ),
-      confirmText: "Batalkan Pesanan",
-      cancelText: "Kembali",
-      variant: "danger",
-    });
-
-    if (!confirmed) return;
-
-    try {
-      const res = await fetch(`${API_BASE}/orders/${order.id}/status`, {
-        method: "PATCH",
-        headers: authHeaders(),
-        body: JSON.stringify({ status: "cancelled" }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        fetchData();
-        toast.info("Pesanan Dibatalkan", `Nota ${order.invoiceNo} telah berstatus Dibatalkan.`);
-      } else {
-        toast.error("Gagal Membatalkan", data.message || "Terjadi kesalahan.");
+    if (order.paymentStatus !== "unpaid" || order.status === "completed") {
+      if (currentUser?.role !== "tenant_owner") {
+        toast.error("Perlu Owner", "Minta Owner membatalkan nota ini.");
+        return;
       }
-    } catch (err: any) {
-      toast.error("Kesalahan Jaringan", err.message || "Gagal menghubungi server");
+      const reason = await askOwnerReason("Batalkan nota " + order.invoiceNo + "?", "Catat refund setelah dana dikembalikan.");
+      if (reason) await handleUpdateStatus(order.id, "cancelled", reason);
+      return;
     }
+    const confirmed = await confirm({
+      title: "Batalkan pesanan?",
+      description: "Nota " + order.invoiceNo + " akan ditandai Dibatalkan.",
+      confirmText: "Batalkan Pesanan", cancelText: "Kembali", variant: "danger",
+    });
+    if (confirmed) await handleUpdateStatus(order.id, "cancelled");
   };
+
 
   // Delete Order Permanently
   const handleDeleteOrder = async (orderId: string) => {

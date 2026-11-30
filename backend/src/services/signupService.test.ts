@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   registerNewTenant,
   isEmailAvailable,
@@ -10,7 +10,6 @@ import {
   tenants,
   services,
   waNumbers,
-  signupRequests,
   subscriptionEvents,
   referralEvents,
   referralCodes,
@@ -18,23 +17,21 @@ import {
 import { eq } from "drizzle-orm";
 import { daysRemaining } from "../utils/date";
 import { MARKETING_SEEDS } from "../db/seedMarketingUsers";
+import { cleanupTestEntities, ensureTestBaseline } from "../test/testAuth";
 
 describe("signupService integration tests", () => {
   const createdUserIds: string[] = [];
   const createdTenantIds: string[] = [];
 
+  beforeAll(async () => {
+    await ensureTestBaseline();
+  }, 30000);
+
   afterAll(async () => {
-    for (const tenantId of createdTenantIds) {
-      await db.delete(subscriptionEvents).where(eq(subscriptionEvents.tenantId, tenantId));
-      await db.delete(referralEvents).where(eq(referralEvents.tenantId, tenantId));
-      await db.delete(waNumbers).where(eq(waNumbers.tenantId, tenantId));
-      await db.delete(services).where(eq(services.tenantId, tenantId));
-      await db.delete(signupRequests).where(eq(signupRequests.createdTenantId, tenantId));
-      await db.delete(tenants).where(eq(tenants.id, tenantId));
-    }
-    for (const userId of createdUserIds) {
-      await db.delete(users).where(eq(users.id, userId));
-    }
+    await cleanupTestEntities({
+      tenantIds: createdTenantIds,
+      userIds: createdUserIds,
+    });
   });
 
   it("isEmailAvailable mengembalikan true untuk email baru dan false untuk email yang sudah ada", async () => {
@@ -86,6 +83,8 @@ describe("signupService integration tests", () => {
     expect(res.data?.referralCode).toBeNull();
     expect(res.data?.referralNotice).toBeDefined();
     expect(res.message).toContain("Pendaftaran berhasil");
+    if (res.data?.userId) createdUserIds.push(res.data.userId);
+    if (res.data?.tenantId) createdTenantIds.push(res.data.tenantId);
   });
 
   it("registerNewTenant berhasil mendaftarkan tenant baru dengan trial 7 hari", async () => {
@@ -184,6 +183,6 @@ describe("signupService integration tests", () => {
       .from(referralEvents)
       .where(eq(referralEvents.tenantId, tenantId));
     expect(refEvent).toBeDefined();
-    expect(refEvent.eventType).toBe("signup");
+    expect(refEvent.eventType).toBe("owner_assigned");
   });
 });

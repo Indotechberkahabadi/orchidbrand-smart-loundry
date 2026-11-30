@@ -15,7 +15,8 @@ import {
   QrCode,
   CreditCard,
 } from "lucide-react";
-import { Order, Customer, OrderStatus, PaymentStatus, OrderItem, LaundryService, Service } from "../../types";
+import { businessTimeInput, parseBusinessTimeInput } from "../../utils/businessDate";
+import { Order, Customer, PaymentStatus, OrderItem, LaundryService, Service } from "../../types";
 import { useToast } from "../common/ToastContext";
 import { authHeaders } from "../../utils/api";
 
@@ -24,6 +25,8 @@ interface OrderFormTabProps {
   order?: Order | null;
   customers: Customer[];
   initialCustomerId?: string;
+  replacesOrderId?: string;
+  catalogPricing?: boolean;
   tenantServices?: LaundryService[];
   onBack: () => void;
   onSubmitCreate: (orderData: {
@@ -44,7 +47,8 @@ interface OrderFormTabProps {
     paymentMethod: string;
     notes?: string;
     estimatedCompletionAt?: string;
-  }) => Promise<void>;
+    replacesOrderId?: string;
+  }) => Promise<boolean>;
   onSubmitEdit: (
     orderId: string,
     updatedData: {
@@ -55,13 +59,10 @@ interface OrderFormTabProps {
       pricePerUnit: number;
       totalAmount: number;
       items: OrderItem[];
-      status: OrderStatus;
-      paymentStatus: PaymentStatus;
-      paymentMethod: string;
       notes?: string;
       estimatedCompletionAt?: string;
     }
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }
 
 interface FormItem {
@@ -90,6 +91,8 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
   order,
   customers,
   initialCustomerId = "",
+  replacesOrderId,
+  catalogPricing = false,
   tenantServices = [],
   onBack,
   onSubmitCreate,
@@ -97,25 +100,39 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
 }) => {
   const toast = useToast();
 
-  const [dbServices, setDbServices] = useState<Service[]>([]);
+  const [dbServices, setDbServices] = useState<Service[] | null>(null);
   const [estimatedHours, setEstimatedHours] = useState<number>(48);
   const [customEstimatedDate, setCustomEstimatedDate] = useState<string>("");
 
   useEffect(() => {
-    fetch("/api/services", {
-      headers: authHeaders(),
-    })
-      .then((res) => res.json())
-      .then((json) => {
-        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-          setDbServices(json.data);
+    const controller = new AbortController();
+    fetch("/api/services", { headers: authHeaders(), signal: controller.signal })
+      .then(res => res.json())
+      .then(json => {
+        if (controller.signal.aborted) return;
+        const active: Service[] = json.success && Array.isArray(json.data)
+          ? json.data.filter((service: Service) => service.status === "active")
+          : [];
+        const first = active[0];
+        if (mode === "create" && first) {
+          setItems(current => current.map(item => {
+            const service = active.find(option => option.name === item.serviceType) || first;
+            const quantity = Math.max(item.weightOrQty, service.minOrder || 1);
+            const price = catalogPricing || service.name !== item.serviceType ? service.pricePerUnit : item.pricePerUnit;
+            return { ...item, serviceType: service.name, unit: service.unit, pricePerUnit: price,
+              weightOrQty: quantity, subtotal: Math.round(quantity * price) };
+          }));
         }
+        setDbServices(active);
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        if (!controller.signal.aborted) setDbServices([]);
+      });
+    return () => controller.abort();
+  }, [mode, catalogPricing]);
 
   const availableServices =
-    dbServices.length > 0
+    dbServices && dbServices.length > 0
       ? dbServices.map((s) => ({
           label: s.name,
           unit: s.unit,
@@ -185,7 +202,6 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
   // Payment & General Info
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>("unpaid");
   const [paymentMethod, setPaymentMethod] = useState("cash");
-  const [orderStatus, setOrderStatus] = useState<OrderStatus>("process");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -196,22 +212,10 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
       setCustomerMode("existing");
       setPaymentStatus(order.paymentStatus || "unpaid");
       setPaymentMethod(order.paymentMethod || "cash");
-      const initialStatus = ["pending", "washing", "drying_ironing"].includes(order.status || "")
-        ? "process"
-        : (order.status || "process");
-      setOrderStatus(initialStatus);
       setNotes(order.notes || "");
 
       if (order.estimatedCompletionAt) {
-        try {
-          const est = new Date(order.estimatedCompletionAt);
-          const localIso = new Date(est.getTime() - est.getTimezoneOffset() * 60000)
-            .toISOString()
-            .slice(0, 16);
-          setCustomEstimatedDate(localIso);
-        } catch {
-          // ignore
-        }
+        setCustomEstimatedDate(businessTimeInput(order.estimatedCompletionAt).slice(0, 16));
       }
 
       if (order.items && order.items.length > 0) {
@@ -246,10 +250,7 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
 
     if (mode === "create" && !customEstimatedDate) {
       const defaultDate = new Date(Date.now() + 48 * 3600000);
-      const localIso = new Date(defaultDate.getTime() - defaultDate.getTimezoneOffset() * 60000)
-        .toISOString()
-        .slice(0, 16);
-      setCustomEstimatedDate(localIso);
+      setCustomEstimatedDate(businessTimeInput(defaultDate).slice(0, 16));
     }
   }, [mode, order, initialCustomerId]);
 
@@ -266,10 +267,7 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
       if (preset.durationHours) {
         setEstimatedHours(preset.durationHours);
         const estDate = new Date(Date.now() + preset.durationHours * 3600000);
-        const localIso = new Date(estDate.getTime() - estDate.getTimezoneOffset() * 60000)
-          .toISOString()
-          .slice(0, 16);
-        setCustomEstimatedDate(localIso);
+        setCustomEstimatedDate(businessTimeInput(estDate).slice(0, 16));
       }
     }
     target.subtotal = Math.round(target.weightOrQty * target.pricePerUnit);
@@ -294,6 +292,7 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
 
   // Update item price
   const handlePriceChange = (index: number, price: number) => {
+    if (catalogPricing) return;
     const validPrice = Math.max(0, price);
     const updated = [...items];
     updated[index].pricePerUnit = validPrice;
@@ -339,6 +338,7 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
   // Form Submit
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || (catalogPricing && !dbServices?.length)) return;
 
     if (customerMode === "existing" && !customerId) {
       toast.warning("Pilih Pelanggan", "Silakan tentukan pelanggan atau buat pelanggan baru!");
@@ -384,49 +384,25 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
 
     try {
       setSubmitting(true);
-      if (mode === "create") {
-        await onSubmitCreate({
-          customerId: customerMode === "existing" ? customerId : undefined,
-          newCustomer:
-            customerMode === "new"
-              ? {
-                  name: newCustomerName.trim(),
-                  phone: newCustomerPhone.trim(),
-                  address: newCustomerAddress.trim() || undefined,
-                }
-              : undefined,
-          serviceType: primaryService,
-          weightOrQty: totalQty,
-          unit: primaryUnit,
-          pricePerUnit: primaryPrice,
-          totalAmount,
-          items: payloadItems,
-          paymentStatus,
-          paymentMethod,
-          notes: notes.trim() || undefined,
-          estimatedCompletionAt: customEstimatedDate
-            ? new Date(customEstimatedDate).toISOString()
-            : undefined,
-        });
-      } else if (mode === "edit" && order) {
-        await onSubmitEdit(order.id, {
-          customerId: customerId || undefined,
-          serviceType: primaryService,
-          weightOrQty: totalQty,
-          unit: primaryUnit,
-          pricePerUnit: primaryPrice,
-          totalAmount,
-          items: payloadItems,
-          status: orderStatus,
-          paymentStatus,
-          paymentMethod,
-          notes: notes.trim() || undefined,
-          estimatedCompletionAt: customEstimatedDate
-            ? new Date(customEstimatedDate).toISOString()
-            : undefined,
-        });
-      }
-      onBack();
+      const details = {
+        customerId: customerMode === "existing" ? customerId || undefined : undefined,
+        serviceType: primaryService,
+        weightOrQty: totalQty,
+        unit: primaryUnit,
+        pricePerUnit: primaryPrice,
+        totalAmount,
+        items: payloadItems,
+        notes: notes.trim() || undefined,
+        estimatedCompletionAt: customEstimatedDate ? parseBusinessTimeInput(customEstimatedDate) : undefined,
+      };
+      const saved = mode === "create" ? await onSubmitCreate({
+        ...details,
+        newCustomer: customerMode === "new" ? {
+          name: newCustomerName.trim(), phone: newCustomerPhone.trim(), address: newCustomerAddress.trim() || undefined,
+        } : undefined,
+        paymentStatus, paymentMethod, replacesOrderId,
+      }) : order ? await onSubmitEdit(order.id, details) : false;
+      if (saved) onBack();
     } catch (err: any) {
       console.error(err);
     } finally {
@@ -728,6 +704,9 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
                           onChange={(e) => handleServiceSelect(index, e.target.value)}
                           className="w-full text-xs font-semibold border border-zinc-200 rounded-lg px-2.5 py-2 bg-white focus:ring-2 focus:ring-zinc-900/10 focus:border-zinc-900 outline-none"
                         >
+                          {!availableServices.some(p => p.label === item.serviceType) && (
+                            <option value={item.serviceType}>{item.serviceType} (pilih tarif aktif)</option>
+                          )}
                           {availableServices.map((p) => (
                             <option key={p.label} value={p.label}>
                               {p.label} - Rp {p.price.toLocaleString("id-ID")}/{p.unit}
@@ -779,6 +758,7 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
                         <input
                           type="number"
                           value={item.pricePerUnit}
+                          readOnly={catalogPricing}
                           onChange={(e) =>
                             handlePriceChange(index, parseInt(e.target.value) || 0)
                           }
@@ -873,6 +853,7 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
                 </p>
               </div>
 
+              {mode === "create" && <>
               {/* Status Bayar */}
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
@@ -949,12 +930,14 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
                 </div>
               </div>
 
+              </>}
+
               {/* Target Estimasi Selesai (SLA) */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Target Selesai (SLA)</span>
+                    <span>Target Selesai (WIB)</span>
                   </label>
                   <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200/60 px-1.5 py-0.5 rounded">
                     {estimatedHours} Jam
@@ -971,41 +954,17 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
                 </p>
               </div>
 
-              {/* Status Cucian (Hanya Mode Edit) */}
-              {mode === "edit" && (
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                    Status Cucian
-                  </label>
-                  <select
-                    value={orderStatus}
-                    disabled={order?.status === "completed"}
-                    onChange={(e) => {
-                      const newSt = e.target.value as OrderStatus;
-                      setOrderStatus(newSt);
-                      if (newSt === "completed") {
-                        setPaymentStatus("paid");
-                      }
-                    }}
-                    className={`w-full text-xs font-semibold border rounded-lg px-3 py-2 outline-none transition ${
-                      order?.status === "completed"
-                        ? "bg-emerald-50 text-emerald-800 border-emerald-300 cursor-not-allowed"
-                        : "bg-zinc-50 border-zinc-200 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:border-zinc-900"
-                    }`}
-                  >
-                    <option value="process">Diproses</option>
-                    <option value="ready">Siap Diambil</option>
-                    <option value="completed">Selesai</option>
-                    <option value="cancelled">Dibatalkan</option>
-                  </select>
-                </div>
-              )}
 
               {/* Action Buttons */}
               <div className="space-y-2 pt-3 border-t border-zinc-100">
+                {catalogPricing && !dbServices?.length && (
+                  <p role="status" className="text-xs text-zinc-600">
+                    {dbServices === null ? "Memuat tarif layanan…" : "Tarif aktif tidak tersedia. Muat ulang atau hubungi Owner."}
+                  </p>
+                )}
                 <button
                   type="submit"
-                  disabled={submitting || (mode === "edit" && order?.status === "completed")}
+                  disabled={submitting || (catalogPricing && !dbServices?.length) || (mode === "edit" && order?.status === "completed")}
                   className="w-full py-2.5 bg-zinc-900 hover:bg-black text-white rounded-lg text-xs font-bold transition shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {submitting

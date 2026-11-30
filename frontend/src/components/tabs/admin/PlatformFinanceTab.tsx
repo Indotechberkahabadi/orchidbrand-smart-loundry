@@ -12,7 +12,6 @@ import {
   Tag,
   RefreshCw,
   Search,
-  Filter,
   CheckCircle2,
   AlertCircle,
   FileText,
@@ -24,6 +23,7 @@ import { useToast } from "../../common/ToastContext";
 import { useConfirm } from "../../common/ConfirmContext";
 import { SubscriptionInvoicesTab } from "./SubscriptionInvoicesTab";
 import { ModalWrapper } from "../../common/ModalWrapper";
+import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 
 interface PlatformCashflowRecord {
   id: string;
@@ -298,43 +298,50 @@ export const PlatformFinanceTab: React.FC = () => {
           </div>
 
           {/* Filter & Search */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-zinc-200/80 shadow-2xs">
-        <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-xl w-full sm:w-auto">
-          <button
-            onClick={() => setFilterType("all")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              filterType === "all" ? "bg-white text-zinc-900 shadow-2xs" : "text-zinc-500"
-            }`}
-          >
-            Semua ({records.length})
-          </button>
-          <button
-            onClick={() => setFilterType("income")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              filterType === "income" ? "bg-white text-emerald-800 shadow-2xs" : "text-zinc-500"
-            }`}
-          >
-            Pemasukan ({records.filter((r) => r.type === "income").length})
-          </button>
-          <button
-            onClick={() => setFilterType("expense")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              filterType === "expense" ? "bg-white text-rose-800 shadow-2xs" : "text-zinc-500"
-            }`}
-          >
-            Pengeluaran ({records.filter((r) => r.type === "expense").length})
-          </button>
-        </div>
-
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-zinc-200/80 shadow-2xs">
+        <div className="relative flex-1 sm:max-w-xs">
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             placeholder="Cari outlet / keterangan..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-blue-500"
+            className="w-full min-h-[44px] sm:min-h-[36px] pl-9 pr-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-blue-500"
           />
+        </div>
+
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+          <span className="text-[11px] font-medium text-zinc-500">
+            {filterType === "all"
+              ? `Semua (${records.length})`
+              : filterType === "income"
+              ? `Pemasukan (${records.filter((r) => r.type === "income").length})`
+              : `Pengeluaran (${records.filter((r) => r.type === "expense").length})`}
+          </span>
+
+          <FilterPanel
+            title="Filter arus kas platform"
+            activeCount={filterType !== "all" ? 1 : 0}
+            onReset={() => setFilterType("all")}
+          >
+            <FilterChoiceGroup
+              legend="Jenis transaksi"
+              type="radio"
+              options={[
+                { value: "all", label: `Semua (${records.length})` },
+                {
+                  value: "income",
+                  label: `Pemasukan (${records.filter((r) => r.type === "income").length})`,
+                },
+                {
+                  value: "expense",
+                  label: `Pengeluaran (${records.filter((r) => r.type === "expense").length})`,
+                },
+              ]}
+              selected={[filterType]}
+              onChange={(val) => setFilterType(val as "all" | "income" | "expense")}
+            />
+          </FilterPanel>
         </div>
       </div>
 

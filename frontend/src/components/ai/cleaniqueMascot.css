@@ -1,0 +1,202 @@
+.cleanique-mascot {
+  --tuck-x: 0px;
+  --tuck-y: 0px;
+  --tuck-angle: 0deg;
+  --ledge-x: 0px;
+  --ledge-y: 0px;
+  --mascot-travel: 340ms;
+  --mascot-ease: cubic-bezier(0.2, 0.78, 0.25, 1);
+}
+
+.cleanique-mascot[data-edge="right"] {
+  --tuck-x: 12px;
+  --tuck-angle: -90deg;
+  --tuck-clip: 0 7px 0 0;
+  --ledge-inset: 8px 2px 8px 49px;
+  --ledge-x: 7px;
+}
+
+.cleanique-mascot[data-edge="left"] {
+  --tuck-x: -12px;
+  --tuck-angle: 90deg;
+  --tuck-clip: 0 0 0 7px;
+  --ledge-inset: 8px 49px 8px 2px;
+  --ledge-x: -7px;
+}
+
+.cleanique-mascot[data-edge="top"] {
+  --tuck-y: -12px;
+  --tuck-angle: 180deg;
+  --tuck-clip: 7px 0 0 0;
+  --ledge-inset: 2px 8px 49px;
+  --ledge-y: -7px;
+}
+
+.cleanique-mascot[data-edge="bottom"] {
+  --tuck-y: 12px;
+  --tuck-clip: 0 0 7px 0;
+  --ledge-inset: 49px 8px 2px;
+  --ledge-y: 7px;
+}
+
+.cleanique-mascot[data-mood="hidden"] { --mascot-travel: 230ms; }
+
+.cleanique-mascot__visual,
+.cleanique-mascot__ledge,
+.cleanique-mascot__stage,
+.cleanique-mascot__tooltip {
+  position: absolute;
+  pointer-events: none;
+}
+
+.cleanique-mascot__visual {
+  inset: 0;
+  overflow: hidden;
+}
+
+/* The lip and the mask meet at the same moving edge. */
+.cleanique-mascot__ledge {
+  inset: var(--ledge-inset);
+  border: 1px solid #9dbdd8;
+  border-radius: 999px;
+  background: #dbeaf7;
+  transform: translate(var(--ledge-x), var(--ledge-y));
+  transition: transform var(--mascot-travel) var(--mascot-ease);
+}
+
+.cleanique-mascot__stage {
+  inset: 0;
+  display: grid;
+  place-items: center;
+  clip-path: inset(0);
+  transition: clip-path var(--mascot-travel) var(--mascot-ease);
+}
+
+.cleanique-mascot__body {
+  display: block;
+  transition: transform var(--mascot-travel) var(--mascot-ease);
+}
+
+.cleanique-mascot[data-mood="hidden"] .cleanique-mascot__ledge {
+  transform: translate(0, 0);
+}
+
+.cleanique-mascot[data-mood="hidden"] .cleanique-mascot__stage {
+  clip-path: inset(var(--tuck-clip));
+}
+
+.cleanique-mascot[data-mood="hidden"] .cleanique-mascot__body {
+  transform: translate(var(--tuck-x), var(--tuck-y)) rotate(var(--tuck-angle)) scale(0.8);
+}
+
+.cleanique-mascot[data-mood="dragging"] .cleanique-mascot__body {
+  transform: scale(0.93) rotate(-8deg);
+  transition-duration: 140ms;
+}
+
+.cleanique-mascot__tooltip {
+  z-index: 1;
+  inline-size: max-content;
+  max-inline-size: 176px;
+  padding: 6px 10px;
+  border: 1px solid #dbe7f3;
+  border-radius: 9px;
+  background: #fff;
+  color: #17385b;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  box-shadow: 0 3px 10px #17385b14;
+}
+
+.cleanique-mascot:is([data-edge="left"], [data-edge="right"]) .cleanique-mascot__tooltip {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.cleanique-mascot[data-edge="left"] .cleanique-mascot__tooltip { left: calc(100% + 7px); }
+.cleanique-mascot[data-edge="right"] .cleanique-mascot__tooltip { right: calc(100% + 7px); }
+.cleanique-mascot[data-edge="top"] .cleanique-mascot__tooltip { top: calc(100% + 7px); }
+.cleanique-mascot[data-edge="bottom"] .cleanique-mascot__tooltip { bottom: calc(100% + 7px); }
+
+.cleanique-mascot:is([data-edge="top"], [data-edge="bottom"]) .cleanique-mascot__tooltip {
+  transform: translateX(-50%);
+}
+
+.cleanique-avatar {
+  display: block;
+  flex: none;
+}
+
+.cleanique-avatar__character { transform-origin: 32px 57px; }
+.cleanique-avatar__leaf { transform-origin: 37px 18px; }
+.cleanique-avatar__hand { transform-origin: 49px 42px; }
+.cleanique-avatar__eyes { transform-origin: 32px 39.5px; }
+.cleanique-avatar__thought { transform-origin: 53px 28px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .cleanique-mascot[data-mood="idle"] .cleanique-avatar__character {
+    animation: cleanique-breathe 4.2s ease-in-out 1;
+  }
+
+  .cleanique-mascot[data-mood="idle"] .cleanique-avatar__eyes {
+    animation: cleanique-blink 5.8s ease-in-out 1;
+  }
+
+  .cleanique-mascot[data-mood="hidden"] .cleanique-avatar__eyes {
+    animation: cleanique-hidden-glance 1.3s ease-in-out 380ms;
+  }
+
+  .cleanique-mascot[data-mood="peek"] .cleanique-avatar__hand {
+    animation: cleanique-wave 620ms var(--mascot-ease) 50ms;
+  }
+
+  .cleanique-mascot[data-mood="open"] .cleanique-avatar__leaf {
+    animation: cleanique-wave 440ms var(--mascot-ease);
+  }
+
+  .cleanique-avatar[data-mood="thinking"] .cleanique-avatar__thought {
+    animation: cleanique-thought 1.25s ease-in-out 4;
+  }
+
+  .cleanique-mascot[data-paused="true"] .cleanique-avatar * {
+    animation-play-state: paused;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cleanique-mascot__ledge,
+  .cleanique-mascot__stage,
+  .cleanique-mascot__body {
+    transition: none;
+  }
+}
+
+@keyframes cleanique-breathe {
+  0%, 100% { transform: none; }
+  48% { transform: translateY(-1.5px) scale(0.98, 1.035); }
+}
+
+@keyframes cleanique-blink {
+  0%, 65%, 69%, 100% { transform: scaleY(1); }
+  67% { transform: scaleY(0.12); }
+}
+
+@keyframes cleanique-hidden-glance {
+  0%, 100% { transform: none; }
+  30%, 51%, 65% { transform: translateY(-1.8px); }
+  58% { transform: translateY(-1.8px) scaleY(0.14); }
+}
+
+@keyframes cleanique-wave {
+  0%, 100% { transform: none; }
+  27% { transform: rotate(-36deg); }
+  55% { transform: rotate(-7deg); }
+  76% { transform: rotate(-17deg); }
+}
+
+@keyframes cleanique-thought {
+  0%, 100% { transform: translateY(0); opacity: 0.65; }
+  50% { transform: translateY(-2px); opacity: 1; }
+}

@@ -10,6 +10,13 @@ import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
 import { issueSession, normalizeSingleOrigin, revokeSession, validRequestOrigin } from "./services/sessions";
 import { today } from "./utils/date";
+import {
+  auditOrder, cashEntriesByOrder, collectOrderPayment, correctOrderCash, financialReason,
+  insertOrderReceipt, lockOrder, OrderError, orderCashInTransaction, orderCashState,
+  orderCorrectionInput, orderPaymentMethod, preserveReceipt, requireOrderOwner,
+  rupiahAmount, selectReceiptShift, shiftCashTotals,
+} from "./services/orderCash";
+import { orderDetails, priceOrder } from "./services/orderPricing";
 import { secureHeaders } from "hono/secure-headers";
 import { config } from "./config";
 import { cors } from "hono/cors";
@@ -24,6 +31,7 @@ import {
   expenses,
   services,
   shifts,
+  orderFinancialAudit,
   waLogs,
   marketingProfiles,
   subscriptionEvents,
@@ -1193,34 +1201,15 @@ app.get("/api/shifts/active", authMiddleware, async (c) => {
     // Get cashier info
     const cashierUser = (await db.select().from(users).where(eq(users.id, active.userId)))[0];
 
-    // Calculate cash payments received for this active shift
-    const ordersInTenant = await db
-      .select()
-      .from(orders)
-      .where(
-        and(
-          eq(orders.tenantId, active.tenantId),
-          eq(orders.paymentStatus, "paid"),
-          eq(orders.paymentMethod, "cash")
-        )
-      );
-
-    const ordersDuringShift = ordersInTenant.filter((o) => {
-      if (o.paidShiftId === active.id) return true;
-      if (o.paidAt && o.paidAt >= active.openedAt) return true;
-      if (!o.paidAt && o.createdAt >= active.openedAt) return true;
-      return false;
-    });
-    const currentCashTotal = ordersDuringShift.reduce((sum, o) => sum + o.totalAmount, 0);
+    const totals = await shiftCashTotals(db, active);
 
     return c.json({
       success: true,
       data: {
         ...active,
         cashierName: cashierUser?.name || "Kasir",
-        systemCashTotal: currentCashTotal,
-        expectedCash: active.startingCash + currentCashTotal,
-        ordersCount: ordersDuringShift.length,
+        ...totals,
+        expectedCash: active.startingCash + totals.systemCashTotal,
       },
     });
   } catch (error: any) {
@@ -1230,138 +1219,69 @@ app.get("/api/shifts/active", authMiddleware, async (c) => {
 
 app.post("/api/shifts/open", authMiddleware, async (c) => {
   try {
-    const user = getUser(c);
-    const body = await c.req.json();
-    const tenantId = user.role === "superadmin" && body.tenantId ? body.tenantId : (user.tenantId || "tenant-01");
-    const userId = user.userId;
-    const { startingCash = 0, notes } = body;
-
-    // Check if user already has an open shift in this tenant
-    const existingOpen = await db
-      .select()
-      .from(shifts)
-      .where(
-        and(
-          eq(shifts.tenantId, tenantId),
-          eq(shifts.userId, userId),
-          eq(shifts.status, "open")
-        )
-      );
-
-    if (existingOpen.length > 0) {
-      return c.json({
-        success: false,
-        message: "Anda masih memiliki shift yang sedang aktif. Silakan tutup shift sebelumnya terlebih dahulu.",
-        data: existingOpen[0],
-      }, 400);
-    }
-
-    const newShift = {
-      id: `shift-${Date.now()}`,
-      tenantId,
-      userId,
-      openedAt: new Date().toISOString(),
-      startingCash: Number(startingCash) || 0,
-      systemCashTotal: 0,
-      status: "open",
-      notes: notes ? String(notes).trim() : "",
-      createdAt: new Date().toISOString(),
-    };
-
-    await db.insert(shifts).values(newShift);
-
-    const cashierUser = (await db.select().from(users).where(eq(users.id, userId)))[0];
-
-    return c.json({
-      success: true,
-      message: "Shift kasir berhasil dibuka",
-      data: {
-        ...newShift,
-        cashierName: cashierUser?.name || "Kasir",
-        expectedCash: newShift.startingCash,
-        ordersCount: 0,
-      },
+    const actor = getUser(c);
+    const input = z.object({
+      tenantId: z.string().max(100).optional(),
+      startingCash: rupiahAmount.default(0), notes: z.string().trim().max(1000).optional(),
+    }).safeParse(await c.req.json().catch(() => null));
+    if (!input.success) throw new OrderError("Modal awal atau catatan shift tidak valid.", 400);
+    const { startingCash, notes } = input.data;
+    const tenantId = actor.role === "superadmin" ? input.data.tenantId || actor.tenantId : actor.tenantId;
+    if (!tenantId) throw new OrderError("Cabang tidak ditemukan.", 400);
+    const result = await db.transaction(async tx => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${tenantId + ":" + actor.userId}))`);
+      const [existing] = await tx.select({ id: shifts.id }).from(shifts).where(and(
+        eq(shifts.tenantId, tenantId), eq(shifts.userId, actor.userId), eq(shifts.status, "open"),
+      )).limit(1);
+      if (existing) throw new OrderError("Tutup shift Anda sebelum membuka shift baru.");
+      const newShift = {
+        id: crypto.randomUUID(), tenantId, userId: actor.userId, startingCash,
+        status: "open", notes: notes || "", systemCashTotal: 0,
+      };
+      const [shift] = await tx.insert(shifts).values(newShift).returning();
+      return shift!;
     });
-  } catch (error: any) {
-    return c.json({ success: false, message: error.message }, 500);
+    return c.json({ success: true, message: "Shift dibuka.", data: { ...result, expectedCash: result.startingCash, ordersCount: 0 } });
+  } catch (error) {
+    return orderMutationError(c, error);
   }
 });
 
 app.post("/api/shifts/close", authMiddleware, async (c) => {
   try {
-    const user = getUser(c);
-    const body = await c.req.json();
-    const { shiftId, actualCashTotal = 0, notes } = body;
-    if (!shiftId) return c.json({ success: false, message: "shiftId wajib diisi" }, 400);
-
-    const shiftRow = (await db.select().from(shifts).where(eq(shifts.id, shiftId)))[0];
-    if (!shiftRow) return c.json({ success: false, message: "Shift tidak ditemukan" }, 404);
-
-    if (user.role !== "superadmin" && shiftRow.tenantId !== user.tenantId) {
-      return c.json({ success: false, message: "Akses ditolak: Shift bukan milik outlet Anda" }, 403);
-    }
-
-    if (shiftRow.status === "closed") {
-      return c.json({ success: false, message: "Shift sudah ditutup sebelumnya" }, 400);
-    }
-
-    const closedAt = new Date().toISOString();
-
-    // Calculate all cash payments received during the shift
-    const ordersInTenant = await db
-      .select()
-      .from(orders)
-      .where(
-        and(
-          eq(orders.tenantId, shiftRow.tenantId),
-          eq(orders.paymentStatus, "paid"),
-          eq(orders.paymentMethod, "cash")
-        )
-      );
-
-    const ordersDuringShift = ordersInTenant.filter((o) => {
-      if (o.paidShiftId === shiftRow.id) return true;
-      if (o.paidAt && o.paidAt >= shiftRow.openedAt && o.paidAt <= closedAt) return true;
-      if (!o.paidAt && o.createdAt >= shiftRow.openedAt && o.createdAt <= closedAt) return true;
-      return false;
+    const actor = getUser(c);
+    const input = z.object({
+      shiftId: z.string().min(1).max(100),
+      actualCashTotal: rupiahAmount.default(0), notes: z.string().trim().max(1000).optional(),
+    }).safeParse(await c.req.json().catch(() => null));
+    if (!input.success) throw new OrderError("Saldo akhir atau catatan shift tidak valid.", 400);
+    const { shiftId, actualCashTotal, notes } = input.data;
+    const result = await db.transaction(async tx => {
+      const [shift] = await tx.select().from(shifts).where(and(
+        eq(shifts.id, shiftId),
+        actor.role === "superadmin" ? undefined : eq(shifts.tenantId, actor.tenantId || ""),
+      )).for("update");
+      if (!shift) throw new OrderError("Shift tidak ditemukan.", 404);
+      if (actor.role === "staff" && shift.userId !== actor.userId) {
+        throw new OrderError("Kasir hanya dapat menutup shift miliknya.", 403);
+      }
+      if (shift.status !== "open") throw new OrderError("Shift sudah ditutup.");
+      const totals = await shiftCashTotals(tx, shift);
+      const expectedCash = shift.startingCash + totals.systemCashTotal;
+      const discrepancy = actualCashTotal - expectedCash;
+      const closedAt = new Date().toISOString();
+      await tx.update(shifts).set({
+        closedAt, systemCashTotal: totals.systemCashTotal, actualCashTotal, discrepancy,
+        status: "closed", notes: notes ?? shift.notes,
+      }).where(eq(shifts.id, shiftId));
+      return { ...totals, shiftId, openedAt: shift.openedAt, closedAt, startingCash: shift.startingCash, expectedCash, actualCashTotal, discrepancy };
     });
-
-    const systemCashTotal = ordersDuringShift.reduce((sum, o) => sum + o.totalAmount, 0);
-    const expectedCash = shiftRow.startingCash + systemCashTotal;
-    const finalActual = Number(actualCashTotal) || 0;
-    const discrepancy = finalActual - expectedCash;
-
-    await db
-      .update(shifts)
-      .set({
-        closedAt,
-        systemCashTotal,
-        actualCashTotal: finalActual,
-        discrepancy,
-        status: "closed",
-        notes: notes !== undefined ? String(notes).trim() : shiftRow.notes,
-      })
-      .where(eq(shifts.id, shiftId));
-
-    return c.json({
-      success: true,
-      message: "Shift kasir berhasil ditutup dan direkonsiliasi",
-      data: {
-        shiftId,
-        openedAt: shiftRow.openedAt,
-        closedAt,
-        startingCash: shiftRow.startingCash,
-        systemCashTotal,
-        expectedCash,
-        actualCashTotal: finalActual,
-        discrepancy,
-        ordersCount: ordersDuringShift.length,
-      },
-    });
-  } catch (error: any) {
-    return c.json({ success: false, message: error.message }, 500);
+    return c.json({ success: true, message: "Shift ditutup.", data: result });
+  } catch (error) {
+    return orderMutationError(c, error);
   }
 });
+
 
 app.get("/api/shifts/history", authMiddleware, async (c) => {
   try {
@@ -1371,9 +1291,10 @@ app.get("/api/shifts/history", authMiddleware, async (c) => {
       ? (requestedTenantId && requestedTenantId !== "all" ? requestedTenantId : null)
       : user.tenantId;
 
-    const shiftRows = tenantId
-      ? await db.select().from(shifts).where(eq(shifts.tenantId, tenantId)).orderBy(desc(shifts.openedAt)).limit(200)
-      : await db.select().from(shifts).orderBy(desc(shifts.openedAt)).limit(200);
+    const shiftRows = await db.select().from(shifts).where(and(
+      tenantId ? eq(shifts.tenantId, tenantId) : undefined,
+      user.role === "staff" ? eq(shifts.userId, user.userId) : undefined,
+    )).orderBy(desc(shifts.openedAt)).limit(200);
 
     const userRows = await db.select().from(users);
 
@@ -1560,7 +1481,10 @@ app.get("/api/orders", authMiddleware, async (c) => {
       ? await db.select().from(waLogs).where(eq(waLogs.tenantId, targetTenantId))
       : await db.select().from(waLogs);
 
+    const cash = await cashEntriesByOrder(targetTenantId);
+    const replacements = new Map(orderList.flatMap(order => order.replacesOrderId ? [[order.replacesOrderId, order.id]] : []));
     const enriched = orderList.map((ord) => {
+      const financial = orderCashState(ord, cash.get(ord.id) || []);
       const cust = custList.find((c) => c.id === ord.customerId);
       const orderWaLogs = allWaLogs.filter((w) => w.orderId === ord.id);
       const waSent = orderWaLogs.some((w) => w.status === "sent");
@@ -1577,6 +1501,9 @@ app.get("/api/orders", authMiddleware, async (c) => {
       return {
         ...ord,
         items: parsedItems,
+        paymentNeedsReview: financial.paymentNeedsReview,
+        replacementOrderId: replacements.get(ord.id) || null,
+        ...(user.role === "staff" ? {} : { cashEntries: financial.cashEntries }),
         customer: cust ? { id: cust.id, name: cust.name, phone: cust.phone } : null,
         waSent,
         waLogsCount: orderWaLogs.length,
@@ -1589,6 +1516,12 @@ app.get("/api/orders", authMiddleware, async (c) => {
     return c.json({ success: false, message: error.message }, 500);
   }
 });
+
+function orderMutationError(c: Context, error: unknown) {
+  if (error instanceof OrderError) return c.json({ success: false, message: error.message }, error.status);
+  console.error("[order-cash] mutation failed", { code: error && typeof error === "object" && "code" in error ? error.code : undefined });
+  return c.json({ success: false, message: "Perubahan belum dapat disimpan. Coba lagi." }, 500);
+}
 
 async function generateOrderInvoiceNo(executor: Parameters<Parameters<typeof db.transaction>[0]>[0]): Promise<string> {
   const monthPrefix = `INV-${today().slice(0, 7).replace("-", "")}-`;
@@ -1627,14 +1560,34 @@ app.post("/api/orders", authMiddleware, async (c) => {
   try {
     return await db.transaction(async tx => {
     const user = getUser(c);
-    const line = z.object({serviceType:z.string().trim().min(1).max(200),weightOrQty:z.number().positive().max(10000),pricePerUnit:z.number().int().min(0).max(100000000),unit:z.string().min(1).max(20)}).passthrough();
-    const parsed=z.object({tenantId:z.string().max(100).optional(),customerId:z.string().max(100).optional(),unit:z.string().max(20).optional(),durationHours:z.number().positive().max(10000).optional(),estimatedCompletionAt:z.string().max(40).nullable().optional(),totalAmount:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),items:z.array(line).min(1).max(50).optional(),serviceType:z.string().min(1).max(200).optional(),weightOrQty:z.number().positive().max(10000).optional(),pricePerUnit:z.number().int().min(0).max(100000000).optional(),paymentStatus:z.enum(["paid","unpaid"]).default("unpaid"),paymentMethod:z.enum(["cash","qris","transfer"]).default("cash"),notes:z.string().max(2000).optional(),newCustomer:z.object({name:z.string().trim().min(1).max(120),phone:z.string().trim().min(6).max(30),address:z.string().max(500).optional(),notes:z.string().max(1000).optional()}).optional()}).passthrough().safeParse(await c.req.json());
-    if(!parsed.success)return c.json({success:false,message:"Item, nominal, pembayaran, atau pelanggan tidak valid"},400);
-    const body=parsed.data;
+    const parsed = orderDetails.extend({
+      tenantId: z.string().max(100).optional(),
+      durationHours: z.number().positive().max(10000).optional(),
+      paymentStatus: z.enum(["paid", "unpaid"]).default("unpaid"),
+      paymentMethod: orderPaymentMethod.default("cash"),
+      replacesOrderId: z.string().trim().min(1).max(100).optional(),
+      newCustomer: z.object({
+        name: z.string().trim().min(1).max(120), phone: z.string().trim().min(6).max(30),
+        address: z.string().max(500).optional(), notes: z.string().max(1000).optional(),
+      }).optional(),
+    }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw new OrderError("Item, nominal, pembayaran, atau pelanggan tidak valid.", 400);
+    const body = parsed.data;
     const tenantId = user.role === "superadmin" ? (body.tenantId || user.tenantId || "tenant-01") : user.tenantId;
-    if (!tenantId) {
-      return c.json({ success: false, message: "Tenant ID tidak valid" }, 400);
+    if (!tenantId) throw new OrderError("Cabang tidak ditemukan.", 400);
+
+    const replacement = body.replacesOrderId ? await lockOrder(tx, body.replacesOrderId, user) : null;
+    if (replacement) {
+      requireOrderOwner(user);
+      const state = await orderCashInTransaction(tx, replacement);
+      if (!state.refund) throw new OrderError("Catat refund penuh sebelum membuat nota pengganti.");
+      const [next] = await tx.select({ id: orders.id }).from(orders).where(eq(orders.replacesOrderId, replacement.id));
+      if (next) throw new OrderError("Nota pengganti sudah dibuat.");
+      if (body.newCustomer || body.customerId !== replacement.customerId) {
+        throw new OrderError("Nota pengganti harus untuk pelanggan yang sama.", 400);
+      }
     }
+
     let customerId = body.customerId;
 
     if (!customerId && body.newCustomer) {
@@ -1664,80 +1617,33 @@ app.post("/api/orders", authMiddleware, async (c) => {
     if (!cust) {
       return c.json({ success: false, message: "Data pelanggan tidak ditemukan" }, 404);
     }
-    if (user.role !== "superadmin" && cust.tenantId !== tenantId) {
-      return c.json({ success: false, message: "Akses ditolak: Pelanggan bukan milik outlet Anda" }, 403);
-    }
+    if (cust.tenantId !== tenantId) throw new OrderError("Pelanggan bukan milik Cabang ini.", 403);
 
-    let finalServiceType = body.serviceType || "Cuci Komplit (Kg)";
-    let finalWeightOrQty = Number(body.weightOrQty) || 0;
-    let finalUnit = body.unit || "kg";
-    let finalPricePerUnit = Number(body.pricePerUnit) || 0;
-    let finalTotalAmount = Math.round(finalWeightOrQty * finalPricePerUnit);
-    let itemsJson: string | null = null;
-
-    if (body.items && Array.isArray(body.items) && body.items.length > 0) {
-      itemsJson = JSON.stringify(body.items);
-      finalServiceType = body.items.map((it: any) => it.serviceType).join(", ");
-      finalTotalAmount = body.items.reduce(
-        (sum: number, it: any) =>
-          sum + (Math.round(Number(it.weightOrQty) * Number(it.pricePerUnit))),
-        0
-      );
-      finalWeightOrQty = body.items.reduce(
-        (sum: number, it: any) => sum + (Number(it.weightOrQty) || 0),
-        0
-      );
-      finalUnit = body.items[0]?.unit || "kg";
-      finalPricePerUnit = body.items[0]?.pricePerUnit || 0;
-    }
-
-    if (!Number.isFinite(finalWeightOrQty) || finalWeightOrQty<=0 || !Number.isSafeInteger(finalTotalAmount) || finalTotalAmount<0) throw new Error("Nominal/kuantitas pesanan tidak valid");
-    // Calculate estimated completion SLA
-    let estimatedCompletionAt = body.estimatedCompletionAt || null;
-    if (!estimatedCompletionAt) {
-      const durationHours = Number(body.durationHours) || (finalServiceType.toLowerCase().includes("express") ? 6 : finalServiceType.toLowerCase().includes("kilat") ? 24 : 48);
-      estimatedCompletionAt = new Date(Date.now() + durationHours * 3600 * 1000).toISOString();
-    }
-
-    const paymentStatus = body.paymentStatus || "unpaid";
-    let paidAt: string | null = null;
-    let paidShiftId: string | null = null;
-
-    if (paymentStatus === "paid") {
-      paidAt = new Date().toISOString();
-      const openShifts = await tx
-        .select()
-        .from(shifts)
-        .where(and(eq(shifts.tenantId, tenantId), eq(shifts.status, "open")));
-      const matchingShift = openShifts.find((s) => s.userId === user.userId) || openShifts[0];
-      paidShiftId = matchingShift ? matchingShift.id : null;
-    }
-
-    let invoiceNo = "";
-    let newOrder: any = null;
-    invoiceNo = await generateOrderInvoiceNo(tx);
-      newOrder = {
-        id: `ord-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-        tenantId,
-        customerId,
-        invoiceNo,
-        serviceType: finalServiceType,
-        weightOrQty: finalWeightOrQty,
-        unit: finalUnit,
-        pricePerUnit: finalPricePerUnit,
-        totalAmount: finalTotalAmount,
-        items: itemsJson,
-        status: "process",
-        paymentStatus,
-        paymentMethod: body.paymentMethod || "cash",
-        notes: body.notes || "",
-        paidAt,
-        paidShiftId,
-        createdAt: new Date().toISOString(),
-        estimatedCompletionAt,
-      };
-
+    const pricing = await priceOrder(tx, tenantId, user.role, body);
+    const { serviceType: finalServiceType, totalAmount: finalTotalAmount, weightOrQty: finalWeightOrQty, unit: finalUnit } = pricing;
+    const durationHours = body.durationHours || (finalServiceType.toLowerCase().includes("express") ? 6 :
+      finalServiceType.toLowerCase().includes("kilat") ? 24 : 48);
+    const estimatedCompletionAt = body.estimatedCompletionAt ||
+      new Date(Date.now() + durationHours * 3600 * 1000).toISOString();
+    const invoiceNo = await generateOrderInvoiceNo(tx);
+    const paidShiftId = body.paymentStatus === "paid" ? await selectReceiptShift(tx, tenantId, user) : null;
+    const now = new Date().toISOString();
+    const paidAt = body.paymentStatus === "paid" ? now : null;
+    const newOrder = {
+      id: crypto.randomUUID(), tenantId, customerId, invoiceNo, ...pricing,
+      status: "process", paymentStatus: body.paymentStatus, paymentMethod: body.paymentMethod,
+      notes: body.notes || "", paidAt, paidShiftId, createdAt: now, estimatedCompletionAt,
+      replacesOrderId: replacement?.id || null,
+    };
     await tx.insert(orders).values(newOrder);
+    if (paidAt) {
+      const entry = await insertOrderReceipt(tx, newOrder, body.paymentMethod, paidAt, paidShiftId);
+      await auditOrder(tx, newOrder, user, "payment_received", "Pembayaran saat pesanan dibuat", {}, entry);
+    }
+    if (replacement) {
+      await auditOrder(tx, newOrder, user, "replacement", "Nota pengganti setelah refund penuh",
+        { orderId: replacement.id }, { orderId: newOrder.id });
+    }
 
     // -------------------------------------------------------------
     // Auto WhatsApp on Order Creation (Konfirmasi Pesanan / Struk Digital)
@@ -1764,6 +1670,7 @@ app.post("/api/orders", authMiddleware, async (c) => {
       }
 
       const formattedDate = new Intl.DateTimeFormat("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "numeric",
         month: "short",
         year: "numeric",
@@ -1773,6 +1680,7 @@ app.post("/api/orders", authMiddleware, async (c) => {
 
       const slaText = estimatedCompletionAt
         ? new Intl.DateTimeFormat("id-ID", {
+            timeZone: "Asia/Jakarta",
             day: "numeric",
             month: "short",
             year: "numeric",
@@ -1809,13 +1717,13 @@ app.post("/api/orders", authMiddleware, async (c) => {
       message: "Order berhasil dibuat",
       data: {
         ...newOrder,
-        items: body.items || null,
+        items: JSON.parse(pricing.items),
       },
       waData,
     });
     });
-  } catch (error: any) {
-    return c.json({ success: false, message: error.message }, 500);
+  } catch (error) {
+    return orderMutationError(c, error);
   }
 });
 
@@ -1825,44 +1733,35 @@ app.patch("/api/orders/:id/status", authMiddleware, async (c) => {
     return await db.transaction(async tx => {
     const user = getUser(c);
     const id = routeParam(c, "id");
-    const { status } = await c.req.json();
-    if(!["process","washing","drying_ironing","ready","completed","cancelled"].includes(status))return c.json({success:false,message:"Status tidak valid"},400);
-
-    const existingResults = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
-    const existing = existingResults[0];
-    if (!existing) {
-      return c.json({ success: false, message: "Order tidak ditemukan" }, 404);
+    const parsed = z.object({
+      status: z.enum(["process", "washing", "drying_ironing", "ready", "completed", "cancelled"]),
+      reason: financialReason.optional(),
+    }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw new OrderError("Status atau alasan tidak valid.", 400);
+    const { status, reason } = parsed.data;
+    const existing = await lockOrder(tx, id, user);
+    if (existing.status === status) return c.json({ success: true, message: "Status sudah tercatat." });
+    if (existing.status === "cancelled" || (existing.status === "completed" && status !== "cancelled")) {
+      throw new OrderError("Status nota sudah final.");
     }
-
-    if (user.role !== "superadmin" && existing.tenantId !== user.tenantId) {
-      return c.json({ success: false, message: "Akses ditolak: Pesanan bukan milik outlet Anda" }, 403);
+    const state = await orderCashInTransaction(tx, existing);
+    const cancellationNeedsOwner = status === "cancelled" &&
+      (existing.paymentStatus !== "unpaid" || existing.status === "completed");
+    const handoverWithDebt = status === "completed" && !state.receipt;
+    if (cancellationNeedsOwner || handoverWithDebt) {
+      requireOrderOwner(user);
+      if (!reason) throw new OrderError("Alasan Owner wajib diisi.", 400);
+      if (handoverWithDebt && state.paymentNeedsReview) {
+        throw new OrderError("Rekonsiliasi pembayaran lama sebelum serah terima.");
+      }
+      if (cancellationNeedsOwner && state.receipt) await preserveReceipt(tx, state.receipt);
+      await auditOrder(tx, existing, user, handoverWithDebt ? "handover_on_credit" : "cancel_order", reason,
+        { status: existing.status, paymentStatus: existing.paymentStatus, receipt: state.receipt || null },
+        { status, paymentStatus: existing.paymentStatus });
     }
-
-    if (existing.status === "completed") {
-      return c.json(
-        { success: false, message: "Pesanan sudah selesai dan status tidak dapat diubah lagi" },
-        400
-      );
-    }
-
-    const completedAt = status === "completed" ? new Date().toISOString() : null;
-    const paymentStatus = status === "completed" ? "paid" : existing.paymentStatus;
-    const updatePayload: any = { status, completedAt, paymentStatus };
-
-    if (paymentStatus === "paid" && existing.paymentStatus !== "paid") {
-      updatePayload.paidAt = new Date().toISOString();
-      const openShifts = await tx
-        .select()
-        .from(shifts)
-        .where(and(eq(shifts.tenantId, existing.tenantId), eq(shifts.status, "open")));
-      const matchingShift = openShifts.find((s) => s.userId === user.userId) || openShifts[0];
-      updatePayload.paidShiftId = matchingShift ? matchingShift.id : null;
-    }
-
-    await tx
-      .update(orders)
-      .set(updatePayload)
-      .where(eq(orders.id, id));
+    if (status === "completed" && state.refund) throw new OrderError("Nota yang direfund tidak dapat diserahkan.");
+    const completedAt = status === "completed" ? new Date().toISOString() : existing.completedAt;
+    await tx.update(orders).set({ status, completedAt }).where(eq(orders.id, id));
 
     // Get customer info for WA notification
     const custResults = await tx.select().from(customers).where(eq(customers.id, existing.customerId));
@@ -1924,155 +1823,104 @@ app.patch("/api/orders/:id/status", authMiddleware, async (c) => {
       waData,
     });
     });
-  } catch (error: any) {
-    return c.json({ success: false, message: error.message }, 500);
+  } catch (error) {
+    return orderMutationError(c, error);
   }
 });
 
-// Update Payment Status
+// Payment is a separate event. Handover is allowed to precede later collection of approved credit.
 app.patch("/api/orders/:id/payment", authMiddleware, async (c) => {
   try {
-    const user = getUser(c);
-    const id = routeParam(c, "id");
-    const { paymentStatus, paymentMethod } = await c.req.json();
-
-    const existingResults = await db.select().from(orders).where(eq(orders.id, id));
-    const existing = existingResults[0];
-    if (!existing) {
-      return c.json({ success: false, message: "Order tidak ditemukan" }, 404);
-    }
-
-    if (user.role !== "superadmin" && existing.tenantId !== user.tenantId) {
-      return c.json({ success: false, message: "Akses ditolak: Pesanan bukan milik outlet Anda" }, 403);
-    }
-
-    if (existing.status === "completed") {
-      return c.json(
-        { success: false, message: "Pesanan sudah selesai dan pembayaran tidak dapat diubah lagi" },
-        400
-      );
-    }
-
-    const updatePayload: any = {
-      paymentStatus,
-      paymentMethod: paymentMethod || existing.paymentMethod || "cash",
-    };
-
-    if (paymentStatus === "paid" && existing.paymentStatus !== "paid") {
-      updatePayload.paidAt = new Date().toISOString();
-      const openShifts = await db
-        .select()
-        .from(shifts)
-        .where(and(eq(shifts.tenantId, existing.tenantId), eq(shifts.status, "open")));
-      const matchingShift = openShifts.find((s) => s.userId === user.userId) || openShifts[0];
-      updatePayload.paidShiftId = matchingShift ? matchingShift.id : null;
-    } else if (paymentStatus === "unpaid") {
-      updatePayload.paidAt = null;
-      updatePayload.paidShiftId = null;
-    }
-
-    await db
-      .update(orders)
-      .set(updatePayload)
-      .where(eq(orders.id, id));
-
-    return c.json({ success: true, message: "Status pembayaran berhasil diperbarui" });
-  } catch (error: any) {
-    return c.json({ success: false, message: error.message }, 500);
+    const payment = z.object({ paymentStatus: z.literal("paid"), paymentMethod: orderPaymentMethod })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!payment.success) throw new OrderError("Pilih metode pelunasan yang valid.", 400);
+    const actor = getUser(c);
+    await db.transaction(async tx => {
+      const order = await lockOrder(tx, routeParam(c, "id"), actor);
+      await collectOrderPayment(tx, order, actor, payment.data.paymentMethod);
+    });
+    return c.json({ success: true, message: "Pembayaran tercatat." });
+  } catch (error) {
+    return orderMutationError(c, error);
   }
 });
 
-// Update Order (Edit Detail Kasir)
+app.post("/api/orders/:id/financial-actions", authMiddleware, requireRole(["tenant_owner"]), async c => {
+  try {
+    const input = orderCorrectionInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) throw new OrderError("Lengkapi alasan dan rincian transaksi yang valid.", 400);
+    const actor = getUser(c);
+    await db.transaction(async tx => {
+      const order = await lockOrder(tx, routeParam(c, "id"), actor);
+      await correctOrderCash(tx, order, actor, input.data);
+    });
+    return c.json({ success: true, message: "Perubahan transaksi tercatat." });
+  } catch (error) {
+    return orderMutationError(c, error);
+  }
+});
+
+app.get("/api/orders/:id/financial-history", authMiddleware, requireRole(["tenant_owner"]), async c => {
+  try {
+    const actor = getUser(c);
+    const id = routeParam(c, "id");
+    const [order] = await db.select({ id: orders.id }).from(orders)
+      .where(and(eq(orders.id, id), eq(orders.tenantId, actor.tenantId || "")));
+    if (!order) throw new OrderError("Pesanan tidak ditemukan.", 404);
+    const history = await db.select().from(orderFinancialAudit).where(eq(orderFinancialAudit.orderId, order.id))
+      .orderBy(desc(orderFinancialAudit.createdAt));
+    return c.json({ success: true, data: history });
+  } catch (error) {
+    return orderMutationError(c, error);
+  }
+});
+
+// Details can be corrected before payment. Payment and handover use their dedicated routes.
 app.put("/api/orders/:id", authMiddleware, async (c) => {
   try {
-    const user = getUser(c);
-    const id = routeParam(c, "id");
-    const body = await c.req.json();
-
-    const existingResults = await db.select().from(orders).where(eq(orders.id, id));
-    const existing = existingResults[0];
-    if (!existing) {
-      return c.json({ success: false, message: "Order tidak ditemukan" }, 404);
-    }
-
-    if (user.role !== "superadmin" && existing.tenantId !== user.tenantId) {
-      return c.json({ success: false, message: "Akses ditolak: Pesanan bukan milik outlet Anda" }, 403);
-    }
-
-    if (existing.status === "completed") {
-      return c.json(
-        { success: false, message: "Pesanan sudah selesai dan tidak dapat diubah lagi" },
-        400
-      );
-    }
-
-    const updateData: any = {};
-    if (body.customerId !== undefined) updateData.customerId = body.customerId;
-    if (body.serviceType !== undefined) updateData.serviceType = body.serviceType;
-    if (body.weightOrQty !== undefined) updateData.weightOrQty = Number(body.weightOrQty) || 0;
-    if (body.unit !== undefined) updateData.unit = body.unit;
-    if (body.pricePerUnit !== undefined) updateData.pricePerUnit = Number(body.pricePerUnit) || 0;
-    if (body.totalAmount !== undefined) updateData.totalAmount = Number(body.totalAmount) || 0;
-    if (body.items !== undefined) {
-      try {
-        const itemsArr = Array.isArray(body.items) ? body.items : JSON.parse(body.items);
-        updateData.items = JSON.stringify(itemsArr);
-        if (itemsArr.length > 0) {
-          if (body.serviceType === undefined) {
-            updateData.serviceType = itemsArr.map((it: any) => it.serviceType).join(", ");
-          }
-          if (body.totalAmount === undefined) {
-            updateData.totalAmount = itemsArr.reduce(
-              (sum: number, it: any) =>
-                sum + (Number(it.subtotal) || Number(it.weightOrQty) * Number(it.pricePerUnit)),
-              0
-            );
-          }
-          if (body.weightOrQty === undefined) {
-            updateData.weightOrQty = itemsArr.reduce(
-              (sum: number, it: any) => sum + (Number(it.weightOrQty) || 0),
-              0
-            );
-          }
-        }
-      } catch {
-        updateData.items = typeof body.items === "string" ? body.items : JSON.stringify(body.items);
+    const parsed = orderDetails.extend({
+      paymentStatus: z.enum(["paid", "unpaid"]).optional(),
+      paymentMethod: orderPaymentMethod.optional(),
+      status: z.string().max(24).optional(),
+    }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw new OrderError("Rincian pesanan tidak valid.", 400);
+    const actor = getUser(c);
+    const body = parsed.data;
+    await db.transaction(async tx => {
+      const order = await lockOrder(tx, routeParam(c, "id"), actor);
+      if (order.status === "cancelled" || order.status === "completed" || order.paymentStatus !== "unpaid") {
+        throw new OrderError("Gunakan koreksi Owner untuk nota yang sudah dibayar.");
       }
-    }
-    if (body.estimatedCompletionAt !== undefined) updateData.estimatedCompletionAt = body.estimatedCompletionAt;
-    if (body.status !== undefined) {
-      updateData.status = body.status;
-      if (body.status === "completed") {
-        updateData.completedAt = new Date().toISOString();
-        updateData.paymentStatus = "paid";
+      if ((body.status && body.status !== order.status) ||
+          (body.paymentStatus && body.paymentStatus !== order.paymentStatus) ||
+          (body.paymentMethod && body.paymentMethod !== order.paymentMethod)) {
+        throw new OrderError("Ubah status atau pembayaran dari tabel pesanan.");
       }
-    }
-    if (body.paymentStatus !== undefined && updateData.status !== "completed") {
-      updateData.paymentStatus = body.paymentStatus;
-    }
-    if (body.paymentMethod !== undefined) updateData.paymentMethod = body.paymentMethod;
-    if (body.notes !== undefined) updateData.notes = body.notes;
-
-    if (updateData.paymentStatus === "paid" && existing.paymentStatus !== "paid") {
-      updateData.paidAt = new Date().toISOString();
-      const openShifts = await db
-        .select()
-        .from(shifts)
-        .where(and(eq(shifts.tenantId, existing.tenantId), eq(shifts.status, "open")));
-      const matchingShift = openShifts.find((s) => s.userId === user.userId) || openShifts[0];
-      updateData.paidShiftId = matchingShift ? matchingShift.id : null;
-    } else if (updateData.paymentStatus === "unpaid") {
-      updateData.paidAt = null;
-      updateData.paidShiftId = null;
-    }
-
-    await db.update(orders).set(updateData).where(eq(orders.id, id));
-
-    return c.json({ success: true, message: "Order berhasil diperbarui" });
-  } catch (error: any) {
-    return c.json({ success: false, message: error.message }, 500);
+      if (body.customerId && body.customerId !== order.customerId) {
+        const [customer] = await tx.select({ id: customers.id }).from(customers)
+          .where(and(eq(customers.id, body.customerId), eq(customers.tenantId, order.tenantId)));
+        if (!customer) throw new OrderError("Pelanggan tidak ditemukan di Cabang ini.", 400);
+      }
+      const hasPricing = body.items || body.serviceType || body.unit ||
+        body.weightOrQty !== undefined || body.pricePerUnit !== undefined;
+      const pricing = hasPricing ? await priceOrder(tx, order.tenantId, actor.role, {
+        serviceType: order.serviceType, weightOrQty: order.weightOrQty,
+        unit: order.unit, pricePerUnit: order.pricePerUnit, ...body,
+      }) : {};
+      const change = {
+        ...pricing, customerId: body.customerId, notes: body.notes,
+        estimatedCompletionAt: body.estimatedCompletionAt,
+      };
+      if (Object.values(change).some(value => value !== undefined)) {
+        await tx.update(orders).set(change).where(eq(orders.id, order.id));
+      }
+    });
+    return c.json({ success: true, message: "Pesanan diperbarui." });
+  } catch (error) {
+    return orderMutationError(c, error);
   }
 });
+
 
 // Delete Order: only authenticated superadmins and tenant owners may delete orders.
 // The role is taken exclusively from the verified token by requireRole; client-supplied
@@ -2086,24 +1934,19 @@ app.delete(
       const user = getUser(c);
       const id = routeParam(c, "id");
 
-      const existingResults = await db.select().from(orders).where(eq(orders.id, id));
-      const existing = existingResults[0];
-      if (!existing) {
-        return c.json({ success: false, message: "Order tidak ditemukan" }, 404);
-      }
-
-      if (user.role !== "superadmin" && existing.tenantId !== user.tenantId) {
-        return c.json({ success: false, message: "Akses ditolak: Pesanan bukan milik outlet Anda" }, 403);
-      }
-
-      try {
-        await db.delete(waLogs).where(eq(waLogs.orderId, id));
-      } catch {}
-
-      await db.delete(orders).where(eq(orders.id, id));
+      await db.transaction(async tx => {
+        const existing = await lockOrder(tx, id, user);
+        const [history] = await tx.select({ id: orderFinancialAudit.id }).from(orderFinancialAudit)
+          .where(eq(orderFinancialAudit.orderId, id)).limit(1);
+        if (existing.status !== "cancelled" || existing.paymentStatus !== "unpaid" || existing.replacesOrderId || history) {
+          throw new OrderError("Riwayat transaksi harus dipertahankan.");
+        }
+        await tx.delete(waLogs).where(eq(waLogs.orderId, id));
+        await tx.delete(orders).where(eq(orders.id, id));
+      });
       return c.json({ success: true, message: "Order berhasil dihapus" });
-    } catch (error: any) {
-      return c.json({ success: false, message: error.message }, 500);
+    } catch (error) {
+      return orderMutationError(c, error);
     }
   }
 );
@@ -2299,26 +2142,15 @@ app.get("/api/stats/cashflow", authMiddleware, requireRole(["superadmin", "tenan
       ? await db.select().from(expenses).where(eq(expenses.tenantId, targetTenantId))
       : await db.select().from(expenses);
 
-    // Pemasukan dari order yang sudah lunas/selesai
-    const orderIncome = orderList
-      .filter((o) => (o.paymentStatus === "paid" || o.status === "completed") && o.status !== "cancelled")
-      .reduce((sum, o) => sum + o.totalAmount, 0);
-
-    // Pemasukan manual dari tabel expenses (type === 'income')
-    const manualIncome = expList
-      .filter((e) => (e as any).type === "income")
-      .reduce((sum, e) => sum + e.amount, 0);
-
+    const cash = await cashEntriesByOrder(targetTenantId);
+    const states = orderList.map(order => ({ order, ...orderCashState(order, cash.get(order.id) || []) }));
+    const orderIncome = states.reduce((sum, state) => sum + (state.receipt?.amount || 0), 0);
+    const refunds = states.reduce((sum, state) => sum + (state.refund?.amount || 0), 0);
+    const manualIncome = expList.filter(entry => entry.type === "income").reduce((sum, entry) => sum + entry.amount, 0);
     const totalIncome = orderIncome + manualIncome;
-
-    const pendingPaymentAmount = orderList
-      .filter((o) => o.paymentStatus === "unpaid" && o.status !== "completed" && o.status !== "cancelled")
-      .reduce((sum, o) => sum + o.totalAmount, 0);
-
-    // Pengeluaran operasional (type === 'expense' atau default)
-    const totalExpense = expList
-      .filter((e) => (e as any).type !== "income")
-      .reduce((sum, e) => sum + e.amount, 0);
+    const pendingPaymentAmount = states.filter(({ order }) => order.paymentStatus === "unpaid" && order.status !== "cancelled")
+      .reduce((sum, { order }) => sum + order.totalAmount, 0);
+    const totalExpense = refunds + expList.filter(entry => entry.type !== "income").reduce((sum, entry) => sum + entry.amount, 0);
 
     const netProfit = totalIncome - totalExpense;
 
@@ -2337,6 +2169,7 @@ app.get("/api/stats/cashflow", authMiddleware, requireRole(["superadmin", "tenan
         orderIncome,
         manualIncome,
         pendingPaymentAmount,
+        paymentReviewCount: states.filter(state => state.paymentNeedsReview).length,
         totalExpense,
         netProfit,
         totalOrdersCount: orderList.filter((o) => o.status !== "cancelled").length,

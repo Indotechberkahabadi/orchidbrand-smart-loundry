@@ -20,7 +20,6 @@ import {
   Copy,
   Check,
   Search,
-  Filter,
   ShieldCheck,
   Tag,
   MessageCircle,
@@ -28,6 +27,7 @@ import {
   Power,
   RefreshCw,
 } from "lucide-react";
+import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 import { User, MarketingProfile } from "../../../types";
 import { useMarketing, MarketingReferralCode } from "../../../hooks/useMarketing";
 import { MarketingFormModal } from "./MarketingFormModal";
@@ -770,35 +770,45 @@ export const MarketingTab: React.FC<MarketingTabProps> = ({ currentUser, autoOpe
 
               {/* Filters */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <div className="relative flex-1 sm:flex-initial">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={tenantSearch}
                     onChange={(e) => setTenantSearch(e.target.value)}
                     placeholder="Cari nama outlet, kota..."
-                    className="w-full sm:w-48 bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full sm:w-52 min-h-[44px] sm:min-h-[34px] bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-8 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                   {tenantSearch && (
                     <button
+                      type="button"
                       onClick={() => setTenantSearch("")}
-                      className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600"
+                      aria-label="Hapus pencarian outlet"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   )}
                 </div>
 
-                <select
-                  value={tenantStatusFilter}
-                  onChange={(e) => setTenantStatusFilter(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                <FilterPanel
+                  title="Filter outlet"
+                  activeCount={tenantStatusFilter !== "all" ? 1 : 0}
+                  onReset={() => setTenantStatusFilter("all")}
                 >
-                  <option value="all">Semua Status</option>
-                  <option value="active">Aktif</option>
-                  <option value="trial">Trial 7 Hari</option>
-                  <option value="subscribed">Berlangganan</option>
-                </select>
+                  <FilterChoiceGroup
+                    legend="Status langganan"
+                    type="radio"
+                    options={[
+                      { value: "all", label: "Semua status" },
+                      { value: "active", label: "Aktif" },
+                      { value: "trial", label: "Trial 7 hari" },
+                      { value: "subscribed", label: "Berlangganan" },
+                    ]}
+                    selected={[tenantStatusFilter]}
+                    onChange={(val) => setTenantStatusFilter(val)}
+                  />
+                </FilterPanel>
               </div>
             </div>
 

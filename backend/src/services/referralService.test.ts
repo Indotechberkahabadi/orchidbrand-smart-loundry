@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   computeDiscount,
   validateCode,
@@ -18,6 +18,11 @@ import { eq } from "drizzle-orm";
 import { newId } from "../utils/id";
 import { addDays } from "../utils/date";
 import { MARKETING_SEEDS } from "../db/seedMarketingUsers";
+import { ensureTestBaseline } from "../test/testAuth";
+
+beforeAll(async () => {
+  await ensureTestBaseline();
+}, 30000);
 
 describe("referralService - computeDiscount", () => {
   it("menghitung diskon persentase", () => {

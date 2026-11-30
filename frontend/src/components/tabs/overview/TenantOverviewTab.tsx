@@ -1,3 +1,4 @@
+import { WIB_TIME_ZONE } from "../../../utils/businessDate";
 import React, { useState, useMemo } from "react";
 import {
   TrendingUp,
@@ -16,9 +17,9 @@ import {
   Calendar,
   RefreshCw,
   BarChart3,
-  RotateCcw,
 } from "lucide-react";
 import WhatsAppIcon from "../../common/WhatsAppIcon";
+import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 import { CashflowStats, Order, TabType, Tenant, Role, User, CashierShift } from "../../../types";
 import { useConfirm } from "../../common/ConfirmContext";
 import { formatCurrency } from "../../../utils/formatUtils";
@@ -128,7 +129,7 @@ export const TenantOverviewTab: React.FC<TenantOverviewTabProps> = ({
 
   const isShiftActive = Boolean(currentShift && currentShift.status === "open");
 
-  // 1. Tren Pendapatan Toko (Dynamic Period)
+  // 1. Tren Nilai Pesanan (Dynamic Period)
   const ownerTrend = useMemo(() => {
     return generateTrendData(orders, selectedPeriod, {
       tenantId: activeTenant.id,
@@ -172,7 +173,7 @@ export const TenantOverviewTab: React.FC<TenantOverviewTabProps> = ({
 
   // Format subscription info
   const subscriptionText = activeTenant.subscriptionUntil
-    ? new Date(activeTenant.subscriptionUntil).toLocaleDateString("id-ID", {
+    ? new Date(activeTenant.subscriptionUntil).toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE,
         day: "numeric",
         month: "short",
         year: "numeric",
@@ -221,45 +222,35 @@ export const TenantOverviewTab: React.FC<TenantOverviewTabProps> = ({
       </div>
 
       {/* Modern Dashboard Filter Toolbar */}
-      <div className="bg-white rounded-2xl border border-zinc-200/90 p-3 sm:p-3.5 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
-          <div className="flex items-center gap-1.5 mr-2 text-xs font-bold text-zinc-500 shrink-0">
-            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Periode:</span>
-          </div>
-          {PERIOD_OPTIONS.map((opt) => {
-            const isSelected = selectedPeriod === opt.value;
-            return (
-              <button
-                key={opt.value}
-                onClick={() => setSelectedPeriod(opt.value)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 ${
-                  isSelected
-                    ? "bg-emerald-700 text-white shadow-xs font-bold"
-                    : "bg-zinc-100/80 hover:bg-zinc-200/70 text-zinc-700 hover:text-zinc-900"
-                }`}
-              >
-                {opt.shortLabel}
-              </button>
-            );
-          })}
+      <div className="bg-white rounded-2xl border border-zinc-200/90 p-3 sm:p-3.5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-50 border border-zinc-200 px-2.5 py-1 font-semibold text-zinc-800">
+            <Calendar className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+            <span>{ownerTrend.periodLabel}</span>
+          </span>
+          <span className="text-[11px] font-medium text-zinc-500">
+            {ownerTrend.dateRangeText}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
-          {selectedPeriod !== "7d" && (
-            <button
-              onClick={() => setSelectedPeriod("7d")}
-              title="Reset ke default (7 Hari)"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-600 text-xs font-semibold transition cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span className="hidden sm:inline">Reset</span>
-            </button>
-          )}
-
-          <div className="flex items-center gap-1 text-[11px] font-medium text-zinc-500 bg-zinc-50 px-2.5 py-1 rounded-xl border border-zinc-200/70">
-            <span>📅 {ownerTrend.dateRangeText}</span>
-          </div>
+        <div className="flex items-center justify-end shrink-0">
+          <FilterPanel
+            title="Filter dashboard"
+            activeCount={selectedPeriod !== "7d" ? 1 : 0}
+            onReset={() => setSelectedPeriod("7d")}
+          >
+            <FilterChoiceGroup
+              legend="Periode"
+              type="radio"
+              options={PERIOD_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+              }))}
+              selected={[selectedPeriod]}
+              onChange={(val) => setSelectedPeriod(val as DashboardPeriod)}
+              columns="grid-cols-2 sm:grid-cols-3"
+            />
+          </FilterPanel>
         </div>
       </div>
 
@@ -343,7 +334,7 @@ export const TenantOverviewTab: React.FC<TenantOverviewTabProps> = ({
               <span>Analitik & Performa Toko</span>
             </h2>
             <p className="text-xs text-zinc-500">
-              Tren omset pendapatan ({ownerTrend.periodLabel}), komposisi status antrian cucian, dan volume pesanan
+              Tren nilai pesanan ({ownerTrend.periodLabel}), komposisi status antrian cucian, dan volume pesanan
             </p>
           </div>
         </div>
@@ -352,14 +343,14 @@ export const TenantOverviewTab: React.FC<TenantOverviewTabProps> = ({
           {/* Chart 1: Tren Omset (AreaLineChart) */}
           <div className="lg:col-span-2">
             <AreaLineChart
-              title={`Tren Pendapatan Toko (${ownerTrend.periodLabel})`}
+              title={`Tren Nilai Pesanan (${ownerTrend.periodLabel})`}
               subtitle="Pergerakan omset cucian laundry masuk"
               data={ownerTrend.chartData}
               height={230}
               currencyPrefix="Rp "
               color="#059669"
               summaryMetrics={{
-                totalLabel: `Total Omset (${ownerTrend.periodLabel})`,
+                totalLabel: `Total Nilai Pesanan (${ownerTrend.periodLabel})`,
                 totalValue: ownerTrend.totalOmset,
                 avgLabel: "Rata-rata",
                 avgValue: ownerTrend.averageOmset,
@@ -446,7 +437,7 @@ export const TenantOverviewTab: React.FC<TenantOverviewTabProps> = ({
                 </span>
                 <span className="text-[10px] text-zinc-400 block mt-0.5">
                   Buka:{" "}
-                  {new Date(currentShift!.openedAt).toLocaleTimeString("id-ID", {
+                  {new Date(currentShift!.openedAt).toLocaleTimeString("id-ID", { timeZone: WIB_TIME_ZONE,
                     hour: "2-digit",
                     minute: "2-digit",
                   })}

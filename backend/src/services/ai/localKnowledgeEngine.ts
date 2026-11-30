@@ -17,6 +17,8 @@ export function generateLocalFallbackReply(
   const isStaff = role === "staff" || role === "kasir";
   const isOwner = role === "tenant_owner" || role === "owner";
   const isMarketing = role === "marketing";
+  const isSubscriptionQuery =
+    /\b(langganan|perpanjang|perpanjangan|invoice|tagihan|midtrans|aktivasi|kedaluwarsa|batalkan)\b/i.test(message);
 
   // =========================================================================
   // 0. GUARD PERAN (RBAC) - TOLAK JIKA BUKAN DI RANAH ROLE PENGGUNA
@@ -38,15 +40,16 @@ export function generateLocalFallbackReply(
   // 0C. INISIASI & REKOMENDASI PROMO STRATEGIS (Owner & Superadmin only)
   // =========================================================================
   if (
-    lower.includes("promo") ||
-    lower.includes("diskon") ||
-    lower.includes("voucher") ||
-    lower.includes("kupon") ||
-    lower.includes("potongan harga") ||
-    lower.includes("hari sepi") ||
-    lower.includes("pelanggan lama") ||
-    lower.includes("reaktivasi") ||
-    lower.includes("promosi")
+    !isSubscriptionQuery &&
+    (lower.includes("promo") ||
+      lower.includes("diskon") ||
+      lower.includes("voucher") ||
+      lower.includes("kupon") ||
+      lower.includes("potongan harga") ||
+      lower.includes("hari sepi") ||
+      lower.includes("pelanggan lama") ||
+      lower.includes("reaktivasi") ||
+      lower.includes("promosi"))
   ) {
     const metrics = context.marketingMetrics;
     const quietDaysStr = metrics?.quietDays && metrics.quietDays.length > 0 ? metrics.quietDays.join(" & ") : "Selasa & Rabu";
@@ -140,18 +143,20 @@ export function generateLocalFallbackReply(
   // 1. PANDUAN PENGATURAN & SETTINGS (Owner & Superadmin only)
   // =========================================================================
   if (
-    lower.includes("setting") ||
-    lower.includes("pengaturan") ||
-    lower.includes("jam buka") ||
-    lower.includes("jam operasional") ||
-    lower.includes("jam kerja") ||
-    lower.includes("rekening") ||
-    lower.includes("qris") ||
-    lower.includes("printer") ||
-    lower.includes("struk") ||
-    lower.includes("tambah kasir") ||
-    lower.includes("tambah staf") ||
-    lower.includes("ganti password")
+    !isSubscriptionQuery &&
+    (lower.includes("setting") ||
+      lower.includes("pengaturan") ||
+      lower.includes("jam buka") ||
+      lower.includes("jam operasional") ||
+      lower.includes("jam kerja") ||
+      lower.includes("rekening") ||
+      lower.includes("qris") ||
+      lower.includes("printer") ||
+      lower.includes("struk") ||
+      lower.includes("tambah kasir") ||
+      lower.includes("tambah staf") ||
+      lower.includes("coming soon") ||
+      lower.includes("ganti password"))
   ) {
     if (lower.includes("jam buka") || lower.includes("jam operasional") || lower.includes("jam kerja")) {
       if (role === "superadmin") {
@@ -179,69 +184,57 @@ export function generateLocalFallbackReply(
     if (lower.includes("rekening") || lower.includes("qris") || lower.includes("bank")) {
       if (role === "superadmin") {
         return (
-          `💳 **Panduan Mengatur Rekening Penampung Platform (Super Admin):**\n\n` +
+          `💳 **Panduan Rekening Penampung & QRIS Saurus Platform (Super Admin):**\n\n` +
           `1. Buka menu **Setting Platform** di sidebar kiri.\n` +
-          `2. Pada bagian **Rekening Pembayaran Langganan SaaS**, masukkan:\n` +
-          `   • **Nama Bank Pusat** (misal: BCA, Mandiri, BRI)\n` +
-          `   • **Nomor Rekening** penampung biaya langganan\n` +
-          `   • **Atas Nama Rekening** resmi platform\n` +
-          `   • **Info / Tautan QRIS Platform**\n` +
+          `2. Pada bagian rekening & pembayaran pusat, atur:\n` +
+          `   • **Nama Bank, Nomor Rekening, & Atas Nama** penampung biaya langganan\n` +
+          `   • **Gambar QR QRIS Saurus**: unggah QR statis resmi platform untuk validasi merchant dan pembuatan **QRIS Dinamis** per tagihan\n` +
+          `   • **Midtrans**: aktif otomatis bila \`MIDTRANS_SERVER_KEY\` disetel di environment server (jika kosong, otomatis fallback ke QRIS Saurus & Transfer Bank)\n` +
           `3. Klik **Simpan Pengaturan Platform**.\n\n` +
-          `ℹ️ *Manfaat:* Rekening ini otomatis muncul pada invoice tagihan langganan yang dibayarkan oleh seluruh pemilik outlet.\n\n` +
           `[ACTION:NAVIGATE:settings_platform]`
         );
       }
       return (
         `💳 **Panduan Mengatur Rekening Bank & QRIS Outlet:**\n\n` +
         `1. Buka menu **Pengaturan**.\n` +
-        `2. Di bagian **Informasi Rekening Bank & Pembayaran**, isi data:\n` +
+        `2. Di bagian **Rekening Bank & Pembayaran Outlet**, isi data:\n` +
         `   • **Nama Bank**: (BCA, Mandiri, BRI, BNI, BSI, dll.)\n` +
         `   • **Nomor Rekening**: nomor rekening toko\n` +
         `   • **Atas Nama**: nama pemilik rekening\n` +
-        `   • **Info / Tautan QRIS**: teks petunjuk atau link QRIS\n` +
+        `   • **Info / Tautan QRIS**: petunjuk pembayaran QRIS toko untuk pelanggan\n` +
         `3. Klik **Simpan Pengaturan**.\n\n` +
-        `ℹ️ *Manfaat:* Data rekening ini otomatis tercantum di struk cetak dan notifikasi WhatsApp jika pelanggan memilih metode bayar Transfer/QRIS.\n\n` +
+        `ℹ️ *Manfaat:* Data rekening ini otomatis tercantum pada nota cetak dan pesan WhatsApp tagihan pelanggan.\n\n` +
         `[ACTION:NAVIGATE:settings]`
       );
     }
 
-    if (lower.includes("tambah kasir") || lower.includes("tambah staf") || lower.includes("staf") || lower.includes("staff")) {
+    if (lower.includes("tambah kasir") || lower.includes("tambah staf") || lower.includes("staf") || lower.includes("staff") || lower.includes("premium") || lower.includes("cabang")) {
       if (role === "superadmin") {
         return (
           `👥 **Panduan Manajemen Pengguna & Staf (Super Admin):**\n\n` +
           `1. Buka menu **Kelola Pengguna** di sidebar kiri.\n` +
-          `2. Klik tombol **+ Tambah Pengguna**.\n` +
-          `3. Pilih peran (**Staf Kasir**, **Pemilik Outlet**, atau **Tim Marketing**), isi nama, email, password, dan cabang outlet terkait.\n` +
-          `4. Klik simpan untuk menerbitkan akun baru.\n\n` +
+          `2. Klik **+ Tambah Pengguna**, pilih peran (**Super Admin**, **Owner**, **Kasir/Staf**, atau **Marketing**), lalu simpan.\n` +
+          `3. Catatan: Untuk pengguna **Paket Pro** saat ini, batasan cabang adalah 1 cabang dan 0 staf mandiri (fitur Multi-Cabang & Staf mandiri Owner masuk **Paket Premium — Segera Hadir**).\n\n` +
           `[ACTION:NAVIGATE:users]`
         );
       }
       return (
-        `👥 **Panduan Manajemen Akun Kasir / Staf Outlet:**\n\n` +
-        `1. Buka menu **Pengaturan** (hanya bisa diakses oleh Pemilik Outlet/Super Admin).\n` +
-        `2. Scroll ke bagian **Manajemen Staf Kasir**.\n` +
-        `3. Masukkan data kasir baru:\n` +
-        `   • **Nama Staf** (contoh: *Siti Kasir Pagi*)\n` +
-        `   • **Email Login** (contoh: *siti@laundry.com*)\n` +
-        `   • **Kata Sandi Awal** (minimal 6 karakter)\n` +
-        `4. Klik tombol **Tambah Staf**.\n\n` +
-        `🔒 *Keamanan:* Akun staf otomatis terisolasi hanya bisa membuka meja kasir dan pelanggan, serta dibatasi dari laporan laba bersih dan penghapusan pesanan.\n\n` +
+        `👥 **Manajemen Staf Kasir & Multi-Cabang (Status: Paket Premium Coming Soon):**\n\n` +
+        `Menu **Pengaturan** sudah menyediakan sub-tab **Manajemen Staf** dan **Manajemen Cabang**, namun fitur ini saat ini dikunci khusus **Paket Premium (Segera Hadir / Coming Soon)**.\n\n` +
+        `• **Paket Pro Aktif saat ini:** mencakup **1 Cabang Outlet** dengan operasional langsung oleh akun **Owner** (kuota staf mandiri: 0).\n` +
+        `• **Jika butuh bantuan operasional cabang / aktivasi paket:** silakan cek menu **Pengaturan** atau **Status Langganan**.\n\n` +
         `[ACTION:NAVIGATE:settings]`
       );
     }
 
     if (lower.includes("printer") || lower.includes("struk") || lower.includes("thermal")) {
       return (
-        `🖨️ **Panduan Format Struk Kasir & Printer Thermal:**\n\n` +
-        `Sistem Laundry Cleanique mendukung 2 ukuran printer thermal standar:\n` +
-        `1. **Kertas 58mm (Printer Saku / Bluetooth Portable):**\n` +
-        `   • Ideal untuk meja kasir minimalis atau cetak langsung dari smartphone/tablet.\n` +
-        `2. **Kertas 80mm (Desktop POS Thermal):**\n` +
-        `   • Tampilan lebih lega dengan rincian item cucian yang lebih lebar.\n\n` +
-        `📄 **Cara Cetak Struk:**\n` +
-        `1. Di menu Kasir, klik tombol **Cetak Struk** pada pesanan.\n` +
-        `2. Di jendela pratinjau nota, pilih tombol ukuran **58mm** atau **80mm**.\n` +
-        `3. Klik **Cetak Struk Fisik** (Ctrl+P) untuk mengirim langsung ke printer thermal.\n\n` +
+        `🖨️ **Panduan Cetak Struk Kasir & Status Printer Thermal:**\n\n` +
+        `1. **Cetak Struk Standar (Tersedia pada Paket Pro & Trial):**\n` +
+        `   • Buka menu **Kasir** ➔ klik **Cetak Struk** pada nota pesanan.\n` +
+        `   • Pilih pratinjau ukuran kertas **58mm** atau **80mm**, lalu cetak melalui dialog printer sistem operasi / browser (Ctrl+P).\n\n` +
+        `2. **Printer Thermal Bluetooth Langsung (Coming Soon):**\n` +
+        `   • Sub-tab **Thermal Printer** di Pengaturan termasuk fitur **Paket Premium (Segera Hadir / Coming Soon)**.\n\n` +
         `[ACTION:NAVIGATE:orders]`
       );
     }
@@ -250,22 +243,22 @@ export function generateLocalFallbackReply(
     if (role === "superadmin") {
       return (
         `⚙️ **Pusat Konfigurasi Platform (Role: Super Admin):**\n\n` +
-        `1. **Setting Platform:** Rekening bank penampung SaaS, WhatsApp Gateway resmi HQ, dan pengaturan biaya langganan.\n` +
-        `2. **Kelola Outlet:** Manajemen cabang, verifikasi status aktif, dan data outlet.\n` +
-        `3. **Kelola Pengguna:** Kontrol hak akses seluruh Super Admin, Owner, Kasir, dan Tim Marketing.\n\n` +
+        `1. **Setting Platform:** Rekening bank penampung pusat, QRIS Saurus resmi, kuota trial & AI harian, dan kontak CS.\n` +
+        `2. **Kelola Outlet:** Manajemen cabang laundry, blokir/arsip, serta perpanjangan masa aktif oleh admin.\n` +
+        `3. **Kelola Pengguna:** Kontrol hak akses Super Admin, Owner, Kasir, dan Tim Marketing.\n\n` +
         `[ACTION:NAVIGATE:settings_platform]`
       );
     }
 
     return (
-      `⚙️ **Pusat Pengaturan Outlet (Settings Guide):**\n\n` +
-      `Di menu **Pengaturan**, Pemilik Outlet dapat mengonfigurasi:\n` +
-      `1. **Profil Outlet:** Nama cabang, no. WhatsApp, alamat lengkap, dan kota.\n` +
-      `2. **Jam Operasional:** Jadwal hari kerja & weekend yang tercantum di nota.\n` +
-      `3. **Rekening & QRIS:** Info pembayaran non-tunai untuk struk dan WA.\n` +
-      `4. **Gateway WhatsApp:** Pilihan mode Baileys (scan QR) atau mode manual.\n` +
-      `5. **Manajemen Staf:** Tambah akun kasir baru dan kontrol password staf.\n` +
-      `6. **Fitur Shift Kasir:** Sakelar aktifkan/nonaktifkan shift kasir.\n\n` +
+      `⚙️ **Pusat Pengaturan Outlet (Role: Pemilik Outlet):**\n\n` +
+      `Di menu **Pengaturan**, Anda dapat mengelola:\n` +
+      `1. **Informasi Cabang:** Nama cabang, no. WhatsApp, alamat, kota, & **Jam Operasional**.\n` +
+      `2. **Rekening Bank & QRIS:** Info pembayaran non-tunai untuk nota pelanggan.\n` +
+      `3. **Master Layanan (sub-tab):** Atur daftar paket cuci kiloan/satuan, harga, & durasi SLA.\n` +
+      `4. **Shift Kasir:** Aktifkan/nonaktifkan kontrol shift laci kasir.\n` +
+      `5. **Fitur Paket Premium (Segera Hadir):** Manajemen Staf, Manajemen Cabang, & Thermal Printer.\n\n` +
+      `ℹ️ *Catatan:* Koneksi WhatsApp Gateway dibuka lewat menu **Pengaturan WhatsApp** di sidebar kiri.\n\n` +
       `[ACTION:NAVIGATE:settings]`
     );
   }
@@ -290,17 +283,18 @@ export function generateLocalFallbackReply(
       `   • Masuk ke menu **Pengaturan**.\n` +
       `   • Atur nama cabang, alamat, dan jam buka toko (jadwal ini otomatis tercetak di struk nota).\n` +
       `   • Masukkan rekening bank & info QRIS untuk memudahkan pelanggan bayar non-tunai.\n\n` +
-      `2. **Atur Tarif & Daftar Layanan (Services):**\n` +
-      `   • Masuk ke menu **Layanan**.\n` +
+      `2. **Atur Tarif & Daftar Layanan:**\n` +
+      `   • Buka menu **Pengaturan** ➔ pilih sub-tab **Master Layanan**.\n` +
       `   • Sesuaikan harga paket kiloan (Cuci Kering Setrika, Cuci Kering Lipat, dll.) dan satuan (Bedcover, Jas, Sepatu).\n\n` +
       `3. **Hubungkan WhatsApp Gateway (Baileys):**\n` +
-      `   • Buka **Pengaturan** ➔ klik tombol **Hubungkan WhatsApp**.\n` +
-      `   • Pindai QR Code dari nomor WhatsApp outlet agar struk digital dan notifikasi cucian selesai terkirim otomatis.\n\n` +
+      `   • Klik **Pengaturan WhatsApp** di bilah navigasi kiri.\n` +
+      `   • Pilih Mode Otomatis (Baileys) lalu pindai QR Code dari Perangkat Tertaut WhatsApp outlet (tunggu maksimal 45 detik hingga muncul QR).\n\n` +
       `4. **Buka Shift Kasir & Buat Pesanan Pertama (POS):**\n` +
-      `   • Masuk ke menu **Kasir** ➔ klik **Buka Shift** (masukkan uang modal kasir di laci).\n` +
+      `   • Masuk ke menu **Kasir** ➔ klik **Buka Shift** (masukkan uang modal awal di laci).\n` +
       `   • Klik **+ Order Baru** untuk mencatat pelanggan pertama Anda!\n\n` +
-      `5. **Pantau Arus Kas Toko (Cashflow):**\n` +
-      `   • Rekap uang masuk otomatis tercatat saat nota lunas, dan Anda bisa mencatat belanja deterjen/parfum di menu **Buku Kas**.\n\n` +
+      `5. **Pantau Keuangan & Perpanjang Langganan:**\n` +
+      `   • Pantau Buku Kas, Ekspor CSV/PDF, & Kesehatan Bisnis di menu **Keuangan & Laporan**.\n` +
+      `   • Kelola perpanjangan Paket Pro lewat **Status Langganan** (QRIS Dinamis atau Transfer Bank).\n\n` +
       `[ACTION:NAVIGATE:settings]`
     );
   }
@@ -398,34 +392,28 @@ export function generateLocalFallbackReply(
     if (role === "superadmin") {
       return (
         `💰 **Arus Kas & Rekap Langganan Platform (Super Admin):**\n\n` +
-        `Sebagai Super Admin HQ, Anda memantau keuangan platform di menu **Arus Kas & Rekap Langganan**:\n` +
-        `1. **Verifikasi Invoice:** Periksa dan setujui bukti bayar perpanjangan langganan dari seluruh cabang outlet.\n` +
-        `2. **Omset Platform:** Pantau total pendapatan SaaS bulanan & tahunan secara terpusat.\n` +
-        `3. **Pencairan Komisi:** Rekap insentif tim marketing yang siap dipayout.\n\n` +
+        `Menu **Arus Kas & Rekap Langganan** terdiri dari 2 sub-tab:\n` +
+        `1. **Verifikasi Tagihan (Approval):** Periksa bukti transfer, **Verifikasi**, **Tolak**, **Batalkan**, **Buka 24 Jam** (tagihan perlu review), **Proses Ulang** / **Tinjau Aktivasi** (tagihan lunas tertahan), **Catat Mutasi**, dan **Jurnal Refund**.\n` +
+        `2. **Buku Kas & Pengeluaran Platform:** Pantau pemasukan langganan SaaS otomatis dan catat biaya operasional platform.\n\n` +
         `[ACTION:NAVIGATE:invoices]`
       );
     }
     if (lower.includes("laporan") || lower.includes("excel") || lower.includes("pdf")) {
       return (
         `📈 **Panduan Cetak Laporan Keuangan (PDF & Excel):**\n\n` +
-        `1. Masuk ke menu **Laporan** di navigasi kiri.\n` +
-        `2. Atur rentang tanggal laporan (Hari Ini, 7 Hari Terakhir, Bulan Ini, atau Kustom).\n` +
-        `3. Pantau ringkasan omset kotor, pengeluaran toko, dan laba bersih.\n` +
-        `4. Klik tombol **Ekspor CSV (Excel)** untuk mengolah data di spreadsheet.\n` +
-        `5. Klik tombol **Cetak PDF Resmi** untuk mencetak dokumen ber-kop surat outlet dengan format rapi dan tanda tangan verifikasi.\n\n` +
-        `[ACTION:NAVIGATE:reports]`
+        `1. Masuk ke menu **Keuangan & Laporan** di sidebar kiri.\n` +
+        `2. Atur rentang tanggal (Hari Ini, 7 Hari Terakhir, Bulan Ini, atau Kustom) untuk melihat omset kotor, pengeluaran toko, & laba bersih.\n` +
+        `3. Gunakan tombol **Ekspor CSV (Excel)** atau **Cetak PDF Resmi**, serta cek tab **Kesehatan Bisnis**.\n\n` +
+        `[ACTION:NAVIGATE:finance]`
       );
     }
     return (
-      `💰 **Panduan Buku Kas & Arus Kas Toko:**\n\n` +
-      `Menu **Buku Kas** mencatat pergerakan uang toko secara otomatis:\n` +
-      `1. **Uang Masuk (Income):** Dihitung otomatis dari setiap cucian yang lunas.\n` +
-      `2. **Pengeluaran Toko (Expense):**\n` +
-      `   • Klik tombol **+ Catat Pengeluaran**.\n` +
-      `   • Masukkan kategori: Beli Deterjen, Pewangi, Plastik, Listrik/Air, Gaji Karyawan, dll.\n` +
-      `   • Masukkan nominal uang yang keluar.\n` +
-      `3. **Laba Bersih:** Sistem otomatis mengurangi (Uang Masuk - Pengeluaran Toko).\n\n` +
-      `[ACTION:NAVIGATE:cashflow]`
+      `💰 **Panduan Menu Keuangan & Laporan (Buku Kas Toko):**\n\n` +
+      `Buka menu **Keuangan & Laporan** untuk memantau arus uang toko:\n` +
+      `1. **Uang Masuk:** Otomatis tercatat saat pesanan cucian berstatus *Lunas*.\n` +
+      `2. **Pengeluaran Toko:** Klik **Catat Pengeluaran** untuk input belanja deterjen, parfum, gas, listrik/air, atau sewa.\n` +
+      `3. **Laba Bersih & Laporan:** Sistem menghitung omset dikurangi pengeluaran beserta analisis **Kesehatan Bisnis** dan ekspor CSV/PDF.\n\n` +
+      `[ACTION:NAVIGATE:finance]`
     );
   }
 
@@ -436,17 +424,16 @@ export function generateLocalFallbackReply(
     if (role === "superadmin") {
       return (
         `🏷️ **Informasi Layanan & Tarif Cabang (Super Admin):**\n\n` +
-        `Tarif dan paket cucian diatur secara mandiri oleh masing-masing pemilik outlet di menu Layanan mereka.\n` +
+        `Tarif dan paket cucian diatur secara mandiri oleh masing-masing pemilik outlet di menu **Pengaturan -> Master Layanan**.\n` +
         `Sebagai Super Admin, Anda dapat menginspeksi outlet terkait pada menu **Kelola Outlet**.\n\n` +
         `[ACTION:NAVIGATE:tenants]`
       );
     }
     return (
-      `🏷️ **Panduan Master Tarif & Layanan Laundry:**\n\n` +
-      `1. Masuk ke menu **Layanan**.\n` +
-      `2. Anda dapat melihat daftar tarif aktif per Kg, Pcs, Meter (Karpet), atau Pasang (Sepatu).\n` +
-      `3. Untuk menambah layanan baru: klik **+ Tambah Layanan** ➔ isi nama, harga per unit, minimal order, dan durasi SLA jam (contoh: Express 6 jam, Reguler 48 jam).\n` +
-      `4. Anda juga bisa mengedit tarif lama atau menonaktifkan layanan sementara.\n\n` +
+      `🏷️ **Panduan Master Layanan & Tarif Laundry:**\n\n` +
+      `1. Masuk ke menu **Pengaturan** lalu pilih sub-tab **Master Layanan** (atau klik tombol di bawah).\n` +
+      `2. Atur daftar tarif per **Kg**, **Pcs**, **Meter** (Karpet), atau **Pasang** (Sepatu).\n` +
+      `3. Klik **+ Tambah Layanan** untuk membuat layanan baru dengan nama, harga satuan, minimal order, dan durasi SLA jam.\n\n` +
       `[ACTION:NAVIGATE:services]`
     );
   }
@@ -457,34 +444,57 @@ export function generateLocalFallbackReply(
   if (lower.includes("pelanggan") || lower.includes("customer")) {
     return (
       `👥 **Panduan Data Pelanggan:**\n\n` +
-      `1. **Menu Pelanggan:**\n` +
-      `   • Menyimpan nama, nomor WhatsApp, alamat, dan total riwayat transaksi setiap pelanggan.\n` +
-      `   • Terdapat tombol chat WhatsApp 1-klik untuk menghubungi pelanggan langsung dari dashboard.\n\n` +
+      `1. Buka menu **Pelanggan** di sidebar kiri.\n` +
+      `2. Menyimpan nama, nomor WhatsApp, alamat, serta riwayat transaksi lengkap tiap pelanggan (termasuk tombol chat WhatsApp langsung).\n\n` +
       `[ACTION:NAVIGATE:customers]`
     );
   }
 
   // =========================================================================
-  // 8. PANDUAN LANGGANAN & INVOICE OUTLET (Owner)
+  // 8. PANDUAN LANGGANAN & PEMBAYARAN PERPANJANGAN (Owner & Superadmin)
   // =========================================================================
-  if (lower.includes("langganan") || lower.includes("paket") || lower.includes("perpanjang") || lower.includes("invoice")) {
+  if (
+    lower.includes("langganan") ||
+    lower.includes("paket") ||
+    lower.includes("perpanjang") ||
+    lower.includes("invoice") ||
+    lower.includes("tagihan") ||
+    lower.includes("midtrans") ||
+    lower.includes("qris saurus") ||
+    lower.includes("saurus") ||
+    lower.includes("batalkan") ||
+    lower.includes("kedaluwarsa") ||
+    lower.includes("menunggu aktivasi")
+  ) {
     if (role === "superadmin") {
       return (
-        `⏰ **Verifikasi Langganan & Tagihan Cabang (Super Admin):**\n\n` +
-        `Sebagai Super Admin, Anda memverifikasi bukti pembayaran langganan outlet pada menu **Arus Kas & Rekap Langganan**:\n` +
-        `1. Buka menu **Arus Kas & Rekap Langganan**.\n` +
-        `2. Cek daftar invoice yang berstatus *Menunggu Verifikasi*.\n` +
-        `3. Periksa kesesuaian nominal transfer dan bukti bayar.\n` +
-        `4. Klik **Setujui / Verifikasi** untuk langsung mengaktifkan masa aktif cabang.\n\n` +
+        `💳 **Panduan Verifikasi & Tindak Lanjut Tagihan (Super Admin):**\n\n` +
+        `Buka menu **Arus Kas & Rekap Langganan** (sub-tab **Verifikasi Tagihan (Approval)**):\n` +
+        `1. **Menunggu Verifikasi:** Cek nominal, bukti transfer, lalu klik **Verifikasi**, **Tolak**, atau **Batalkan**.\n` +
+        `2. **Perlu Review / Kedaluwarsa:** Gunakan **Buka 24 Jam** agar Owner dapat membayar ulang dengan batas waktu 24 jam.\n` +
+        `3. **Lunas · Perlu Review:** Klik **Proses Ulang** atau buka modal **Tinjau Aktivasi** untuk mengonfirmasi paket (**Pro**, sementara *Premium masih Segera Hadir*) beserta catatan pemeriksaan.\n` +
+        `4. **Pengecualian & Pengembalian Dana:** Tersedia modal **Catat Mutasi** (dana masuk khusus/ganda) dan modal **Jurnal Refund**.\n\n` +
+        `ℹ️ *Pengaturan metode pembayaran pusat (Rekening, QRIS Saurus, Midtrans status)* tersedia di menu **Setting Platform**.\n\n` +
         `[ACTION:NAVIGATE:invoices]`
       );
     }
     return (
-      `⏰ **Panduan Langganan Aplikasi & Perpanjangan Outlet:**\n\n` +
-      `1. Masuk ke menu **Langganan** di navigasi samping.\n` +
-      `2. Anda dapat melihat sisa hari masa aktif outlet Anda.\n` +
-      `3. Untuk memperpanjang: klik **Perpanjang Langganan**, masukkan kode promo referral diskon jika ada, lalu transfer ke rekening pusat.\n` +
-      `4. Unggah foto bukti transfer ➔ Super Admin akan memverifikasi dan masa aktif otomatis bertambah.\n\n` +
+      `⏰ **Panduan Lengkap Perpanjangan Langganan Outlet:**\n\n` +
+      `• **Paket Aktif Saat Ini:** **Paket Pro** (Rp 60.000/periode 30 hari, 1 cabang). *(Paket Premium multi-cabang/staf/thermal printer berstatus Segera Hadir / Coming Soon).* \n\n` +
+      `• **Langkah Perpanjangan:**\n` +
+      `1. Buka menu **Status Langganan** di sidebar kiri.\n` +
+      `2. Opsional: Klik **+ Terapkan / Ganti** di kartu *Diskon & Kode Promo* jika punya kode referral.\n` +
+      `3. Klik **Perpanjang Langganan** ➔ pilih durasi **1 / 3 / 6 / 12 periode** (30 / 90 / 180 / 360 hari).\n` +
+      `4. Sistem membuat **1 invoice aktif** dengan **batas pembayaran 24 jam WIB**.\n\n` +
+      `• **Metode Pembayaran yang Tersedia:**\n` +
+      `   • **QRIS Dinamis (QRIS Saurus):** QR otomatis sesuai total tagihan ➔ scan lalu klik **Saya sudah bayar, unggah bukti**.\n` +
+      `   • **Transfer Bank:** Transfer sesuai nominal ke rekening platform lalu unggah bukti (` +
+      `PNG/JPG/WEBP/PDF maks. 5 MB ke penyimpanan privat).\n` +
+      `   • **Pembayaran Online Midtrans:** Hanya tampil bila diaktifkan server admin; jika tidak, sistem otomatis menggunakan QRIS Dinamis & Transfer Bank.\n\n` +
+      `• **Setelah Unggah Bukti & Pembatalan:**\n` +
+      `   • Status menjadi **Menunggu Verifikasi** (*estimasi pemeriksaan admin: maksimal 1×24 jam* — bisa tekan **Booster WA**).\n` +
+      `   • Selama dana/mutasi belum dicatat admin, Anda dapat klik **Batalkan tagihan ini** (misal jika salah unggah bukti) lalu buat tagihan baru.\n` +
+      `   • Jika invoice berstatus **Lunas · Menunggu Aktivasi**, pembayaran sudah masuk & menunggu review aktivasi admin (jangan bayar ulang).\n\n` +
       `[ACTION:NAVIGATE:subscription]`
     );
   }
@@ -502,11 +512,11 @@ export function generateLocalFallbackReply(
     if (role === "staff") {
       return (
         `📋 **Peta Menu Meja Kerja Kasir (Role: Kasir Staff):**\n\n` +
-        `Sebagai kasir, Anda memiliki akses fokus pada operasional harian:\n` +
-        `1. 📊 **Dashboard:** Meja kerja kasir, antrian cucian siap diambil, dan status shift.\n` +
-        `2. 🛒 **Kasir (Orders):** Input pesanan baru kiloan/satuan, ubah status cucian, cetak struk thermal, dan pelunasan kasir.\n` +
-        `3. 👥 **Pelanggan:** Data kontak nomor WhatsApp pelanggan untuk follow up.\n` +
-        `4. 💵 **Shift Kasir:** Buka shift modal awal dan rekonsiliasi kas laci saat tutup shift.\n\n` +
+        `Sebagai kasir, menu Sidebar Anda fokus pada operasional harian:\n` +
+        `1. 📊 **Dashboard:** Antrean cucian siap diambil, ringkasan kerja, & status shift.\n` +
+        `2. 🛒 **Kasir (POS):** Input pesanan baru kiloan/satuan, ubah 6 tahap status cucian, pelunasan cepat, & cetak struk browser.\n` +
+        `3. 👥 **Pelanggan:** Data kontak WhatsApp pelanggan & riwayat nota.\n` +
+        `4. 💵 **Shift Kasir (pojok kanan atas):** Buka Shift modal awal & Tutup Shift rekonsiliasi laci.\n\n` +
         `[ACTION:NAVIGATE:orders]`
       );
     }
@@ -514,15 +524,15 @@ export function generateLocalFallbackReply(
     if (role === "superadmin") {
       return (
         `👑 **Peta Menu Pusat (Role: Super Admin HQ):**\n\n` +
-        `1. 📊 **Dashboard:** Konsolidasi omset seluruh cabang & grafik pertumbuhan.\n` +
-        `2. 🏪 **Cabang (Tenants):** Kelola seluruh outlet franchise & aktivasi cabang.\n` +
-        `3. 🛡️ **Pengguna:** Kelola akun Super Admin, Owner, Staf, & perpanjang lisensi.\n` +
-        `4. 📝 **Pendaftar Mandiri:** Verifikasi pendaftar baru dari website publik.\n` +
-        `5. 💳 **Verifikasi Tagihan:** Konfirmasi bukti bayar langganan cabang.\n` +
-        `6. 📦 **Paket & Harga:** Konfigurasi skema paket langganan.\n` +
-        `7. 🏷️ **Kode Referral & Tim Marketing:** Manajemen tim pemasaran IndoTech dan insentif promosi.\n` +
-        `8. ⚙️ **Setting Platform:** Konfigurasi rekening bank pusat & gateway WA HQ.\n` +
-        `9. 📜 **Data Log:** Audit trail aktivitas sistem dan pengiriman pesan.\n\n` +
+        `Sesuai Sidebar Admin Cleanique:\n` +
+        `1. 📊 **Dashboard:** Metrik platform, omset SaaS, & daftar outlet terbaru.\n` +
+        `2. 🏪 **Kelola Outlet:** Manajemen cabang, status aktif/blokir, & perpanjangan admin.\n` +
+        `3. 🛡️ **Kelola Pengguna:** Manajemen akun Super Admin, Owner, Kasir, & Marketing.\n` +
+        `4. 💳 **Arus Kas & Rekap Langganan:** Verifikasi tagihan, Buka 24 Jam, Tinjau Aktivasi, Catat Mutasi, Jurnal Refund, & Buku Kas Platform.\n` +
+        `5. 👥 **Tim Marketing:** Data profil mitra marketing & pencairan komisi.\n` +
+        `6. 🏷️ **Kode Referral:** Pengaturan kupon diskon & komisi.\n` +
+        `7. ⚙️ **Setting Platform:** Rekening penampung, QRIS Saurus resmi, kuota trial/AI, & status gateway.\n` +
+        `8. 📜 **Data Log:** Audit aktivitas & riwayat WhatsApp sistem.\n\n` +
         `[ACTION:NAVIGATE:tenants]`
       );
     }
@@ -530,8 +540,8 @@ export function generateLocalFallbackReply(
     if (role === "marketing") {
       return (
         `💼 **Peta Menu Tim Marketing IndoTech (Role: Marketing):**\n\n` +
-        `1. 🏷️ **Dashboard Marketing:** Pantau kode referral resmi Anda, jumlah outlet yang mendaftar, dan rekening bank penerima insentif.\n` +
-        `2. 💰 **Riwayat Insentif:** Cek akumulasi insentif bulanan dari setiap outlet aktif yang berlangganan menggunakan kode Anda.\n\n` +
+        `1. 🏷️ **Dashboard Marketing:** Pantau kode referral, total komisi, pencairan saldo, & rekening bank Anda.\n` +
+        `2. 🏪 **Laundry Terdaftar:** Daftar outlet yang mendaftar menggunakan kode referral Anda.\n\n` +
         `[ACTION:NAVIGATE:marketing]`
       );
     }
@@ -539,14 +549,14 @@ export function generateLocalFallbackReply(
     // Role Tenant Owner
     return (
       `🏪 **Peta Menu Lengkap Dashboard Outlet (Role: Pemilik Outlet):**\n\n` +
-      `1. 📊 **Dashboard**: Ringkasan performa hari ini, omset, cucian aktif & siap diambil.\n` +
-      `2. 🛒 **Kasir (POS)**: Input order kiloan/satuan, ubah status, quick pay, dan cetak struk thermal.\n` +
-      `3. 🏷️ **Layanan**: Master tarif jasa cuci, satuan, dan durasi SLA pengerjaan.\n` +
-      `4. 💰 **Buku Kas**: Catat pengeluaran operasional toko dan pantau laba bersih.\n` +
-      `5. 👥 **Pelanggan**: Database kontak pelanggan & riwayat cucian.\n` +
-      `6. ⏰ **Langganan**: Pantau sisa masa aktif outlet & perpanjangan paket.\n` +
-      `7. 📈 **Laporan**: Rekap omset, ekspor CSV Excel, dan cetak PDF resmi.\n` +
-      `8. ⚙️ **Pengaturan**: Konfigurasi jam buka, rekening bank/QRIS, WA Baileys, akun staf kasir.\n\n` +
+      `Sesuai Sidebar Laundry POS:\n` +
+      `1. 📊 **Dashboard**: Ringkasan performa hari ini, omset, cucian diproses & siap diambil.\n` +
+      `2. 🛒 **Kasir**: Buat pesanan kiloan/satuan, ubah 6 status cucian, pelunasan cepat, & cetak nota browser.\n` +
+      `3. 👥 **Pelanggan**: Database pelanggan & riwayat cucian.\n` +
+      `4. 💰 **Keuangan & Laporan**: Buku Kas Toko, Catat Pengeluaran, Ekspor CSV/PDF, & Kesehatan Bisnis.\n` +
+      `5. ⚙️ **Pengaturan**: Profil Cabang, Jam Operasional, Rekening & QRIS Outlet, sub-tab **Master Layanan**, serta bagian Paket Premium (Coming Soon).\n` +
+      `6. 💳 **Status Langganan**: Sisa masa aktif, kode referral, bayar tagihan (QRIS Dinamis / Transfer Bank), & riwayat invoice.\n` +
+      `7. 📲 **Pengaturan WhatsApp**: Koneksi Baileys (Scan QR) atau Mode Manual wa.me.\n\n` +
       `[ACTION:NAVIGATE:overview]`
     );
   }
@@ -725,13 +735,13 @@ export function generateLocalFallbackReply(
 
   return (
     `Halo! Saya **Cleanique AI Copilot** untuk **${context.outletName}** 🧺✨\n\n` +
-    `Saya dapat memandu Anda menguasai seluruh fitur dashboard ini:\n\n` +
-    `• 🧭 **Panduan Menu**: Tanyakan fungsi menu Kasir, Buku Kas, Layanan, Pelanggan, atau Laporan.\n` +
-    `• ⚙️ **Pengaturan**: Cara atur Jam Buka Toko, Rekening Bank & QRIS, dan Tambah Kasir.\n` +
-    `• 📲 **WhatsApp Gateway**: Cara scan QR Baileys agar struk otomatis terkirim.\n` +
-    `• 💵 **Shift Kasir**: Cara buka & tutup shift kasir agar uang laci tidak selisih.\n` +
-    `• 📊 **Ringkasan Toko**: Cek omset dan cucian tertunda hari ini.\n` +
+    `Saya dapat memandu Anda menggunakan seluruh menu sesuai sistem Cleanique terbaru:\n\n` +
+    `• 🧭 **Panduan Menu**: Dashboard, Kasir, Pelanggan, **Keuangan & Laporan**, **Pengaturan**, & **Status Langganan**.\n` +
+    `• ⚙️ **Pengaturan**: Jam Buka Toko, Rekening Bank & QRIS Outlet, & sub-tab **Master Layanan**.\n` +
+    `• 💳 **Perpanjangan Langganan**: Paket Pro (Rp 60.000/30 hari), bayar QRIS Dinamis / Transfer Bank, batas 24 jam, & pembatalan tagihan.\n` +
+    `• 📲 **Pengaturan WhatsApp**: Scan QR Baileys (timeout 45 detik & auto-reconnect) atau Mode Manual.\n` +
+    `• 📊 **Ringkasan & Keuangan**: Cek omset hari ini, Buku Kas, & **Kesehatan Bisnis**.\n` +
     `• 🧼 **Tips Noda Pakaian**: Solusi noda tinta, darah, minyak, luntur, dll.\n\n` +
-    `Silakan tanyakan hal apa pun yang ingin Anda ketahui!`
+    `Silakan tanyakan hal apa pun seputar operasional outlet Anda!`
   );
 }

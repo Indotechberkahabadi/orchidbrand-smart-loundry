@@ -3,6 +3,8 @@ import { X, Printer, Copy, Check, QrCode as QrIcon, FileText, RefreshCw, Externa
 import QRCode from "qrcode";
 import { jsPDF } from "jspdf";
 import WhatsAppIcon from "../common/WhatsAppIcon";
+import { canReceiveOrderPayment, orderPaymentLabel } from "../../utils/orderCash";
+import { WIB_TIME_ZONE } from "../../utils/businessDate";
 import { Order, Tenant } from "../../types";
 import { useToast } from "../common/ToastContext";
 import { WAStatusData } from "../../hooks/useWhatsAppGateway";
@@ -104,12 +106,12 @@ export const generateReceiptPdf = (
   y += 3.4;
 
   const orderDate = new Date(order.createdAt);
-  const formattedDate = orderDate.toLocaleDateString("id-ID", {
+  const formattedDate = orderDate.toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE,
     day: "numeric",
     month: "short",
     year: "numeric",
   });
-  const formattedTime = orderDate.toLocaleTimeString("id-ID", {
+  const formattedTime = orderDate.toLocaleTimeString("id-ID", { timeZone: WIB_TIME_ZONE,
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -161,6 +163,13 @@ export const generateReceiptPdf = (
   doc.text("-".repeat(is58 ? 32 : 44), centerX, y, { align: "center" });
   y += 4;
 
+  const correction = order.items?.length ? order.totalAmount - order.items.reduce((sum, item) => sum + item.subtotal, 0) : 0;
+  if (correction) {
+    doc.text("Koreksi nota", margin, y);
+    doc.text(correction.toLocaleString("id-ID"), rightX, y, { align: "right" });
+    y += 4;
+  }
+
   // Total
   doc.setFont("courier", "bold");
   doc.setFontSize(is58 ? 8.5 : 10.5);
@@ -179,13 +188,13 @@ export const generateReceiptPdf = (
     }
   };
   const statusStr =
-    order.paymentStatus === "paid"
+    order.paymentStatus === "paid" && !order.paymentNeedsReview
       ? `LUNAS (${getPdfMethodLabel(order.paymentMethod)})`
-      : "BELUM LUNAS";
+      : orderPaymentLabel(order).toUpperCase();
   doc.text(statusStr, rightX, y, { align: "right" });
   y += 3.8;
 
-  if (order.paymentStatus !== "paid" && (activeTenant.bankAccountNumber || activeTenant.ewalletNumber)) {
+  if (canReceiveOrderPayment(order) && (activeTenant.bankAccountNumber || activeTenant.ewalletNumber)) {
     doc.setFontSize(is58 ? 5.5 : 6.8);
     if (activeTenant.bankAccountNumber) {
       doc.text(`Bank: ${activeTenant.bankName || "Transfer"} ${activeTenant.bankAccountNumber}`, margin, y);
@@ -295,12 +304,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   if (!order) return null;
 
   const orderDate = new Date(order.createdAt);
-  const formattedDate = orderDate.toLocaleDateString("id-ID", {
+  const formattedDate = orderDate.toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE,
     day: "numeric",
     month: "short",
     year: "numeric",
   });
-  const formattedTime = orderDate.toLocaleTimeString("id-ID", {
+  const formattedTime = orderDate.toLocaleTimeString("id-ID", { timeZone: WIB_TIME_ZONE,
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -374,7 +383,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     };
 
     let paymentInstructions = "";
-    if (order.paymentStatus !== "paid") {
+    if (canReceiveOrderPayment(order)) {
       const pmList: string[] = [];
       if (activeTenant.bankName && activeTenant.bankAccountNumber) {
         pmList.push(`• Transfer Bank: ${activeTenant.bankName} - ${activeTenant.bankAccountNumber} (a.n. ${activeTenant.bankAccountName || "-"})`);
@@ -398,7 +407,7 @@ Pelanggan: ${order.customer?.name || "Pelanggan Umum"} (${order.customer?.phone 
 ${itemsSection}
 ----------------------------------------
 TOTAL   : Rp ${order.totalAmount.toLocaleString("id-ID")}
-Status  : ${order.paymentStatus === "paid" ? `LUNAS (${formatReceiptPaymentMethod(order.paymentMethod)})` : "BELUM LUNAS"}
+Status  : ${order.paymentStatus === "paid" && !order.paymentNeedsReview ? `LUNAS (${formatReceiptPaymentMethod(order.paymentMethod)})` : orderPaymentLabel(order).toUpperCase()}
 ${paymentInstructions}----------------------------------------
 ⏰ Jam Buka Outlet:
 • Senin - Jumat : 08.00 - 16.00
@@ -425,12 +434,12 @@ Terima kasih telah mempercayakan pakaian Anda kepada Laundry Cleanique!`;
       }
     };
     const paymentNote =
-      order.paymentStatus === "paid"
+      order.paymentStatus === "paid" && !order.paymentNeedsReview
         ? `✅ LUNAS (${formatReceiptPaymentMethod(order.paymentMethod)})`
-        : `⚠️ BELUM LUNAS (Rp ${order.totalAmount.toLocaleString("id-ID")})`;
+        : orderPaymentLabel(order).toUpperCase();
 
     let paymentInstructions = "";
-    if (order.paymentStatus !== "paid") {
+    if (canReceiveOrderPayment(order)) {
       const pmList: string[] = [];
       if (activeTenant.bankName && activeTenant.bankAccountNumber) {
         pmList.push(`• *Transfer Bank:* ${activeTenant.bankName} - ${activeTenant.bankAccountNumber} (a.n. ${activeTenant.bankAccountName || "-"})`);
@@ -606,7 +615,7 @@ Terima kasih telah mempercayakan pakaian Anda kepada Laundry Cleanique!`;
             <div
               ref={receiptRef}
               style={{ width: paperWidth === "58mm" ? "290px" : "380px" }}
-              className="receipt-print-area bg-white text-zinc-950 p-4 font-mono text-[11px] sm:text-xs shadow-xl rounded-sm transition-all duration-200 border-t-4 border-t-zinc-300"
+              className="receipt-print-area bg-white text-zinc-950 p-4 font-mono text-[11px] sm:text-xs shadow-xl rounded-sm transition-all duration-200"
             >
               {/* Header Toko */}
               <div className="text-center pb-2">
@@ -700,6 +709,12 @@ Terima kasih telah mempercayakan pakaian Anda kepada Laundry Cleanique!`;
 
               {/* Total & Status Bayar */}
               <div className="space-y-1.5 pt-0.5">
+                {order.items?.length && order.items.reduce((sum, item) => sum + item.subtotal, 0) !== order.totalAmount ? (
+                  <div className="flex justify-between gap-2 text-xs">
+                    <span>Koreksi nota</span>
+                    <span>{(order.totalAmount - order.items.reduce((sum, item) => sum + item.subtotal, 0)).toLocaleString("id-ID")}</span>
+                  </div>
+                ) : null}
                 <div className="flex justify-between items-center font-black text-xs sm:text-sm">
                   <span>TOTAL TAGIHAN:</span>
                   <span>Rp {order.totalAmount.toLocaleString("id-ID")}</span>
@@ -707,7 +722,7 @@ Terima kasih telah mempercayakan pakaian Anda kepada Laundry Cleanique!`;
 
                 <div className="flex justify-between items-center pt-1">
                   <span className="text-[10px] font-semibold text-zinc-600">STATUS PEMBAYARAN:</span>
-                  {order.paymentStatus === "paid" ? (
+                  {order.paymentStatus === "paid" && !order.paymentNeedsReview ? (
                     <span className="font-black px-1.5 py-0.5 bg-zinc-900 text-white text-[10px] rounded">
                       LUNAS ({(() => {
                         switch (order.paymentMethod?.toLowerCase()) {
@@ -720,12 +735,12 @@ Terima kasih telah mempercayakan pakaian Anda kepada Laundry Cleanique!`;
                     </span>
                   ) : (
                     <span className="font-black px-1.5 py-0.5 border border-zinc-900 text-zinc-900 text-[10px] rounded">
-                      BELUM LUNAS
+                      {orderPaymentLabel(order).toUpperCase()}
                     </span>
                   )}
                 </div>
 
-                {order.paymentStatus !== "paid" && (activeTenant.bankAccountNumber || activeTenant.ewalletNumber) && (
+                {canReceiveOrderPayment(order) && (activeTenant.bankAccountNumber || activeTenant.ewalletNumber) && (
                   <div className="text-[9.5px] bg-zinc-50 border border-zinc-200 p-2 rounded mt-2 space-y-1">
                     <div className="font-bold text-zinc-800 text-[9px] uppercase tracking-wide">
                       Petunjuk Pembayaran Non-Tunai:

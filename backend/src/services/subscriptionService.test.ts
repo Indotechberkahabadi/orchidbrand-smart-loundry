@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   getSubscriptionSummary,
   getApplicablePrice,
@@ -11,44 +11,31 @@ import { db } from "../db/index";
 import {
   tenants,
   users,
-  subscriptionInvoices,
-  subscriptionEvents,
   marketingCommissions,
-  waNumbers,
-  services,
-  signupRequests,
-  referralEvents,
-  expenses,
+  subscriptionEvents,
+  storedFiles,
 } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { registerNewTenant } from "./signupService";
 import { MARKETING_SEEDS } from "../db/seedMarketingUsers";
+import { cleanupTestEntities, ensureTestBaseline } from "../test/testAuth";
 
 describe("subscriptionService integration tests", () => {
   let testTenantId: string;
   let testUserId: string;
   let testInvoiceId: string;
-  let adminUserId: string = "usr-admin-01";
+  const extraInvoiceIds: string[] = [];
+
+  beforeAll(async () => {
+    await ensureTestBaseline();
+  }, 30000);
 
   afterAll(async () => {
-    if (testInvoiceId) {
-      await db
-        .delete(marketingCommissions)
-        .where(eq(marketingCommissions.subscriptionInvoiceId, testInvoiceId));
-      await db.delete(subscriptionInvoices).where(eq(subscriptionInvoices.id, testInvoiceId));
-    }
-    if (testTenantId) {
-      await db.delete(subscriptionEvents).where(eq(subscriptionEvents.tenantId, testTenantId));
-      await db.delete(referralEvents).where(eq(referralEvents.tenantId, testTenantId));
-      await db.delete(waNumbers).where(eq(waNumbers.tenantId, testTenantId));
-      await db.delete(services).where(eq(services.tenantId, testTenantId));
-      await db.delete(expenses).where(eq(expenses.tenantId, testTenantId));
-      await db.delete(signupRequests).where(eq(signupRequests.createdTenantId, testTenantId));
-      await db.delete(tenants).where(eq(tenants.id, testTenantId));
-    }
-    if (testUserId) {
-      await db.delete(users).where(eq(users.id, testUserId));
-    }
+    await cleanupTestEntities({
+      tenantIds: testTenantId ? [testTenantId] : [],
+      userIds: testUserId ? [testUserId] : [],
+      invoiceIds: [testInvoiceId, ...extraInvoiceIds].filter(Boolean),
+    });
   });
 
   it("siapkan tenant uji coba melalui registerNewTenant", async () => {
@@ -98,9 +85,17 @@ describe("subscriptionService integration tests", () => {
   });
 
   it("uploadPaymentProof memperbarui status invoice ke pending_verification", async () => {
-    const updated = await uploadPaymentProof(testInvoiceId, "https://example.com/bukti.jpg", testTenantId);
+    const proofPath = `/uploads/payments/test-subsvc-${Date.now()}.png`;
+    await db.insert(storedFiles).values({
+      path: proofPath,
+      ownerId: testUserId,
+      category: "payments",
+      mimeType: "image/png",
+    });
+
+    const updated = await uploadPaymentProof(testInvoiceId, proofPath, testTenantId);
     expect(updated.status).toBe("pending_verification");
-    expect(updated.paymentProofUrl).toBe("https://example.com/bukti.jpg");
+    expect(updated.paymentProofUrl).toBe(proofPath);
   });
 
   it("verifySubscriptionInvoice memverifikasi invoice, memperpanjang masa aktif, dan mematikan isTrial", async () => {
@@ -142,22 +137,30 @@ describe("subscriptionService integration tests", () => {
       .where(eq(users.role, "superadmin"))
       .limit(1);
 
-    // Buat invoice kedua untuk diuji penolakannya
+    // Buat invoice kedua dan unggah bukti terlebih dahulu agar status pending_verification
     const inv2 = await createSubscriptionInvoice({
       tenantId: testTenantId,
       userId: testUserId,
       durationMonths: 1,
     });
+    extraInvoiceIds.push(inv2.invoice.id);
+
+    const proofPath2 = `/uploads/payments/test-subsvc-reject-${Date.now()}.png`;
+    await db.insert(storedFiles).values({
+      path: proofPath2,
+      ownerId: testUserId,
+      category: "payments",
+      mimeType: "image/png",
+    });
+    await uploadPaymentProof(inv2.invoice.id, proofPath2, testTenantId);
 
     const rejected = await rejectSubscriptionInvoice(
       inv2.invoice.id,
-      adminUser ? adminUser.id : "usr-admin-01",
+      adminUser.id,
       "Foto buram tidak terbaca"
     );
 
     expect(rejected.status).toBe("rejected");
     expect(rejected.rejectionReason).toBe("Foto buram tidak terbaca");
-
-    await db.delete(subscriptionInvoices).where(eq(subscriptionInvoices.id, inv2.invoice.id));
   });
 });

@@ -5,6 +5,9 @@
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
+    "test": "bun test",
+    "test:rehearsal": "bun src/scripts/runRehearsal.ts",
+    "test:all": "bun run typecheck && bun test && bun run test:rehearsal",
     "db:push": "bunx drizzle-kit push",
     "db:push:force": "bunx drizzle-kit push --force",
     "db:seed": "bun src/db/seed.ts",

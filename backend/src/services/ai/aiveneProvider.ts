@@ -1,14 +1,14 @@
 import { ChatMessage } from "./types";
 
 export const AIVENE_MODELS = [
-  "hosted/deepseek-v4.1-flash-1017",
-  "hosted/deepseek-v4.1-flash",
   "hosted/glm-5.3-flash",
+  "hosted/deepseek-v4.1-flash",
   "hosted/glm-5.3",
+  "hosted/deepseek-v4.1-flash-1017",
 ];
 
 /**
- * Panggil Aivene AI Gateway (OpenAI-Compatible endpoint) sebagai fallback
+ * Panggil Aivene AI Gateway (OpenAI-Compatible endpoint)
  */
 export async function callAiveneAPI(
   apiKey: string,
@@ -52,15 +52,15 @@ export async function callAiveneAPI(
 
   const json: any = await res.json();
   const choiceMessage = json?.choices?.[0]?.message;
-  const text =
-    choiceMessage?.content ||
-    choiceMessage?.reasoning ||
-    "Maaf, tidak ada respon dari model AI Aivene.";
-  return text;
+  const text = choiceMessage?.content || choiceMessage?.reasoning;
+  if (!text || !String(text).trim()) {
+    throw new Error(`Respons kosong dari Aivene (${modelName})`);
+  }
+  return String(text);
 }
 
 /**
- * Helper memanggil Aivene dengan rantai fallback model yang ditentukan pengguna
+ * Helper memanggil Aivene dengan rantai model tercepat lebih dulu
  */
 export async function callAiveneWithFallback(
   apiKey: string,
@@ -70,7 +70,7 @@ export async function callAiveneWithFallback(
 ): Promise<{ text: string; modelName: string }> {
   let lastErr: Error | null = null;
 
-  for (const model of AIVENE_MODELS.slice(0, 1)) {
+  for (const model of AIVENE_MODELS) {
     try {
       const text = await callAiveneAPI(
         apiKey,

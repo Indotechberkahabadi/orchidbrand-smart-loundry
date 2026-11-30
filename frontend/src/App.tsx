@@ -500,6 +500,7 @@ export default function App() {
   const [showTenantModal, setShowTenantModal] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
   const [preselectedCustomerId, setPreselectedCustomerId] = useState<string>("");
+  const [replacementOrderId, setReplacementOrderId] = useState<string>();
 
   const handleOpenReceipt = (order: Order) => {
     setSelectedReceiptOrder(order);
@@ -508,6 +509,7 @@ export default function App() {
 
   const handleOpenCreateOrder = (customerId?: string) => {
     setPreselectedCustomerId(customerId || "");
+    setReplacementOrderId(undefined);
     setActiveTab("create-order");
   };
 
@@ -738,6 +740,12 @@ export default function App() {
                   onOpenOrderModal={() => handleOpenCreateOrder()}
                   onUpdateStatus={handleUpdateStatus}
                   onUpdatePayment={handleUpdatePayment}
+                  onRefreshOrders={fetchData}
+                  onReplaceOrder={(order) => {
+                    setPreselectedCustomerId(order.customerId || "");
+                    setReplacementOrderId(order.id);
+                    setActiveTab("create-order");
+                  }}
                   getWaLink={getOrderWaLink}
                   onOpenReceiptModal={handleOpenReceipt}
                   onOpenEditOrderModal={handleOpenEditOrder}
@@ -762,6 +770,8 @@ export default function App() {
                   mode="create"
                   customers={customers}
                   initialCustomerId={preselectedCustomerId}
+                  replacesOrderId={replacementOrderId}
+                  catalogPricing={currentUserRole === "staff"}
                   tenantServices={(tenants.find((t) => t.id === tenantId) || tenants[0])?.services}
                   onBack={() => setActiveTab("orders")}
                   onSubmitCreate={handleCreateOrder}
@@ -773,6 +783,7 @@ export default function App() {
                 <OrderFormTab
                   mode="edit"
                   order={selectedOrderToEdit}
+                  catalogPricing={currentUserRole === "staff"}
                   customers={customers}
                   tenantServices={
                     (tenants.find((t) => t.id === (selectedOrderToEdit?.tenantId || tenantId)) ||
@@ -949,8 +960,8 @@ export default function App() {
         waData={waGateway.waData}
         onSendBaileys={waGateway.sendDirectMessage}
         onNavigateToSettings={() => setActiveTab("settings")}
-        onCreateOrder={handleCreateOrder}
-        onUpdateOrder={handleUpdateOrder}
+        onCreateOrder={async (data) => { await handleCreateOrder(data); }}
+        onUpdateOrder={async (id, data) => { await handleUpdateOrder(id, data); }}
         onCreateExpense={handleCreateExpense}
         onCreateCustomer={handleCreateCustomer}
         onUpdateCustomer={handleUpdateCustomer}
@@ -1018,6 +1029,7 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         currentUserRole={currentUserRole}
+        desktopSidebarWidth={isDesktop ? effectiveSidebarWidth : 0}
         onOpenWhatsAppModal={() => setShowWhatsAppModal(true)}
         onOpenOpenShiftModal={() => setShowOpenShiftModal(true)}
         onOpenCloseShiftModal={() => setShowCloseShiftModal(true)}

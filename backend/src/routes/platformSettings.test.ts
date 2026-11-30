@@ -1,21 +1,39 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { Hono } from "hono";
 import platformSettingsRoutes from "./platformSettings";
-import { signToken } from "../middleware/auth";
+import { db } from "../db/index";
+import { platformSettings } from "../db/schema";
+import { eq } from "drizzle-orm";
+import { ensureTestBaseline, sessionHeaders } from "../test/testAuth";
 
 describe("platformSettings routes integration tests", () => {
   const app = new Hono();
   app.route("/api/platform-settings", platformSettingsRoutes);
 
-  let adminToken: string;
+  let adminHeaders: Record<string, string>;
+  let originalSettings: typeof platformSettings.$inferSelect | undefined;
+
+  beforeAll(async () => {
+    await ensureTestBaseline();
+    const [existing] = await db
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.id, "default"));
+    originalSettings = existing;
+  }, 30000);
+
+  afterAll(async () => {
+    if (originalSettings) {
+      await db
+        .update(platformSettings)
+        .set(originalSettings)
+        .where(eq(platformSettings.id, "default"));
+    }
+  });
 
   it("siapkan token admin", async () => {
-    adminToken = await signToken({
-      userId: "user-admin-01",
-      role: "superadmin",
-      tenantId: null,
-    });
-    expect(adminToken).toBeDefined();
+    adminHeaders = await sessionHeaders("user-admin-01");
+    expect(adminHeaders.Cookie).toBeDefined();
   });
 
   it("GET /api/platform-settings/public - publik dapat melihat info platform dan rekening", async () => {
@@ -28,9 +46,7 @@ describe("platformSettings routes integration tests", () => {
 
   it("GET /api/platform-settings - superadmin dapat melihat seluruh setting", async () => {
     const res = await app.request("/api/platform-settings", {
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
     });
 
     expect(res.status).toBe(200);
@@ -42,10 +58,7 @@ describe("platformSettings routes integration tests", () => {
   it("PUT /api/platform-settings - superadmin dapat mengubah setting", async () => {
     const res = await app.request("/api/platform-settings", {
       method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken}`,
-      },
+      headers: adminHeaders,
       body: JSON.stringify({
         bankName: "BCA",
         bankAccountNumber: "8888999900",

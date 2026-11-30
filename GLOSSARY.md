@@ -24,6 +24,44 @@ _Avoid_: langganan per cabang
 Tagihan untuk Paket Langganan dan durasi tertentu, dengan nilai serta rincian diskon yang dibekukan ketika invoice dibuat.
 _Avoid_: tagihan cabang
 
+## Pesanan dan arus kas Cabang
+
+**Nota Pesanan**:
+Catatan layanan laundry untuk satu pesanan pelanggan, beserta jumlah dan nilai tagihannya.
+_Avoid_: Invoice Langganan (untuk transaksi cucian)
+
+**Tarif Katalog**:
+Harga satuan layanan yang ditetapkan Owner untuk Cabang.
+_Avoid_: harga manual (untuk harga standar layanan)
+
+**Saldo Laci Shift**:
+Uang tunai yang tercatat di laci kasir pada suatu Shift Kasir setelah penerimaan dan pengeluaran tunai.
+_Avoid_: saldo rekening Cabang, total penjualan semua metode
+
+**Pembayaran Pesanan**:
+Dana yang diterima Cabang untuk melunasi satu Nota Pesanan dengan satu metode pembayaran.
+_Avoid_: Pembayaran Langganan, serah terima (untuk penerimaan dana)
+
+**Piutang Pesanan**:
+Nominal Nota Pesanan yang masih harus dibayar pelanggan, termasuk ketika cucian sudah diserahkan dengan persetujuan Owner.
+_Avoid_: pendapatan diterima (untuk tagihan belum dibayar)
+
+**Refund Pesanan**:
+Dana Pembayaran Pesanan yang sudah dikembalikan Cabang kepada pelanggan.
+_Avoid_: batal nota (untuk pengembalian dana)
+
+**Refund Penuh Pesanan**:
+Refund Pesanan sebesar seluruh dana yang diterima untuk satu Pembayaran Pesanan.
+_Avoid_: refund sebagian (untuk pengembalian seluruh dana)
+
+**Total Belanja Pelanggan**:
+Jumlah Pembayaran Pesanan pelanggan yang diterima Cabang, dikurangi Refund Pesanan yang sudah dibayarkan.
+_Avoid_: total nilai nota, omset pelanggan
+
+**Rekonsiliasi Pembayaran Pesanan**:
+Pemeriksaan Owner atas catatan pembayaran yang meragukan dengan bukti penerimaan dan pengembalian dana.
+_Avoid_: perubahan status otomatis
+
 ## Pembayaran langganan
 
 **Invoice Aktif**:
@@ -87,3 +125,13 @@ _Avoid_: diskon paket (jika merujuk ke promo ini)
 **Kode Referral**:
 Kode yang memberikan diskon referral yang memenuhi aturan kelayakan. Jika Promo Langganan dan kode referral berlaku, diskon referral dihitung atas harga setelah promo.
 _Avoid_: kupon referral (dalam dokumentasi fitur)
+
+## Asisten AI
+
+**Asisten AI Cleanique**:
+Panel percakapan mengambang non-pemblokir di dalam aplikasi yang memandu operasional outlet dan langganan sesuai peran pengguna tanpa menutupi layar kerja.
+_Avoid_: modal chat, slideover AI, chatbot popup
+
+**Maskot Asisten**:
+Pemicu interaktif bergaya tetesan air Cleanique yang menempel di tepi layar dan dapat mengintip atau muncul penuh untuk membuka Asisten AI Cleanique.
+_Avoid_: tombol bot, tab samping, ikon chatbot generic

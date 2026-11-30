@@ -1,8 +1,7 @@
-﻿import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   FileText,
   Search,
-  Filter,
   CheckCircle2,
   AlertCircle,
   Clock,
@@ -17,6 +16,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import WhatsAppIcon from "../common/WhatsAppIcon";
+import { FilterChoiceGroup, FilterPanel } from "../common/FilterPanel";
 import { Tenant, WhatsAppLog } from "../../types";
 import { ShiftHistorySection } from "./ShiftHistorySection";
 import { authHeaders } from "../../utils/api";
@@ -118,11 +118,11 @@ export const SystemLogsTab: React.FC<SystemLogsTabProps> = ({
       </div>
 
       {/* Sub-tab Navigation */}
-      <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 w-fit">
+      <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 w-fit max-w-full overflow-x-auto no-scrollbar">
         <button
           type="button"
           onClick={() => setActiveSubTab("whatsapp")}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
             activeSubTab === "whatsapp"
               ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/60"
               : "text-zinc-600 hover:text-zinc-900"
@@ -134,7 +134,7 @@ export const SystemLogsTab: React.FC<SystemLogsTabProps> = ({
         <button
           type="button"
           onClick={() => setActiveSubTab("shifts")}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
             activeSubTab === "shifts"
               ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/60"
               : "text-zinc-600 hover:text-zinc-900"
@@ -146,7 +146,7 @@ export const SystemLogsTab: React.FC<SystemLogsTabProps> = ({
         <button
           type="button"
           onClick={() => setActiveSubTab("system")}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
             activeSubTab === "system"
               ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/60"
               : "text-zinc-600 hover:text-zinc-900"
@@ -159,66 +159,63 @@ export const SystemLogsTab: React.FC<SystemLogsTabProps> = ({
 
       {/* SUB-TAB 1: WHATSAPP LOGS */}
       {activeSubTab === "whatsapp" && (
-        <div className="bg-white rounded-2xl border border-zinc-200 shadow-xs overflow-hidden space-y-4 p-5">
+        <div className="bg-white rounded-2xl border border-zinc-200 shadow-xs overflow-hidden space-y-4 p-4 sm:p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            {/* Filter Cabang */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <label className="text-xs font-semibold text-zinc-500">Filter Cabang:</label>
-              <select
-                value={selectedTenant}
-                onChange={(e) => setSelectedTenant(e.target.value)}
-                className="py-1.5 px-3 text-xs font-semibold bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700 outline-none cursor-pointer hover:bg-zinc-100/70 focus:border-blue-600 transition"
-              >
-                <option value="all">Semua Cabang Toko</option>
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.outletName}
-                  </option>
-                ))}
-              </select>
-
-              {/* Status Filter */}
-              <div className="flex items-center p-0.5 bg-zinc-100 rounded-lg border border-zinc-200">
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter("all")}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition cursor-pointer ${
-                    statusFilter === "all" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  Semua
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter("sent")}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition cursor-pointer ${
-                    statusFilter === "sent" ? "bg-white text-emerald-700 shadow-xs" : "text-zinc-600 hover:text-emerald-700"
-                  }`}
-                >
-                  Terkirim
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter("failed")}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition cursor-pointer ${
-                    statusFilter === "failed" ? "bg-white text-rose-700 shadow-xs" : "text-zinc-600 hover:text-rose-700"
-                  }`}
-                >
-                  Gagal
-                </button>
-              </div>
-            </div>
-
             {/* Search Input */}
-            <div className="relative w-full sm:w-64">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="relative flex-1 sm:max-w-xs">
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari no HP atau teks..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-800 focus:outline-none focus:border-blue-600 transition"
+                className="w-full min-h-[44px] sm:min-h-[34px] pl-8 pr-3 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-800 focus:outline-none focus:border-blue-600 transition"
               />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5">
+              <span className="text-[11px] text-zinc-500 font-medium">
+                {selectedTenant === "all"
+                  ? "Semua cabang"
+                  : tenants.find((t) => t.id === selectedTenant)?.outletName || selectedTenant}
+                {statusFilter !== "all" && ` · ${statusFilter === "sent" ? "Terkirim" : "Gagal"}`}
+              </span>
+
+              <FilterPanel
+                title="Filter log WhatsApp"
+                activeCount={[selectedTenant !== "all", statusFilter !== "all"].filter(Boolean).length}
+                onReset={() => {
+                  setSelectedTenant("all");
+                  setStatusFilter("all");
+                }}
+              >
+                <FilterChoiceGroup
+                  legend="Status pengiriman"
+                  type="radio"
+                  options={[
+                    { value: "all", label: "Semua status" },
+                    { value: "sent", label: "Terkirim" },
+                    { value: "failed", label: "Gagal" },
+                  ]}
+                  selected={[statusFilter]}
+                  onChange={(val) => setStatusFilter(val as "all" | "sent" | "failed")}
+                  columns="grid-cols-3"
+                />
+
+                <div className="border-t border-zinc-200 pt-4">
+                  <FilterChoiceGroup
+                    legend="Cabang"
+                    type="radio"
+                    options={[
+                      { value: "all", label: "Semua cabang toko" },
+                      ...tenants.map((t) => ({ value: t.id, label: t.outletName })),
+                    ]}
+                    selected={[selectedTenant]}
+                    onChange={(val) => setSelectedTenant(val)}
+                    columns="grid-cols-1 sm:grid-cols-2"
+                  />
+                </div>
+              </FilterPanel>
             </div>
           </div>
 

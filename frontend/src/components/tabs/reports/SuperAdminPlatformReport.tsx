@@ -13,6 +13,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Tenant, User, Order } from "../../../types";
+import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 
 interface SuperAdminPlatformReportProps {
   tenants: Tenant[];
@@ -273,58 +274,42 @@ export const SuperAdminPlatformReport: React.FC<SuperAdminPlatformReportProps> =
       <div className="bg-white rounded-2xl border border-zinc-200 shadow-xs overflow-hidden">
         {/* Controls: Search & Status Filter */}
         <div className="p-4 border-b border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-50/50">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="relative flex-1 sm:max-w-md">
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama toko, nama owner, email, alamat..."
-              className="w-full pl-9 pr-4 py-1.5 text-xs bg-white border border-zinc-200 rounded-xl text-zinc-800 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
+              className="w-full min-h-[44px] sm:min-h-[34px] pl-9 pr-4 py-1.5 text-xs bg-white border border-zinc-200 rounded-xl text-zinc-800 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
             />
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-            <button
-              onClick={() => setStatusFilter("all")}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition cursor-pointer shrink-0 ${
-                statusFilter === "all"
-                  ? "bg-zinc-900 text-white"
-                  : "bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-100"
-              }`}
+          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+            <span className="text-[11px] font-medium text-zinc-500">
+              {filteredRows.length} cabang
+            </span>
+
+            <FilterPanel
+              title="Filter laporan cabang"
+              activeCount={statusFilter !== "all" ? 1 : 0}
+              onReset={() => setStatusFilter("all")}
             >
-              Semua ({tenantRows.length})
-            </button>
-            <button
-              onClick={() => setStatusFilter("active")}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition cursor-pointer shrink-0 ${
-                statusFilter === "active"
-                  ? "bg-emerald-700 text-white"
-                  : "bg-white text-emerald-700 border border-emerald-200 hover:bg-emerald-50"
-              }`}
-            >
-              Aktif ({metrics.activeTenants})
-            </button>
-            <button
-              onClick={() => setStatusFilter("expiring_soon")}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition cursor-pointer shrink-0 ${
-                statusFilter === "expiring_soon"
-                  ? "bg-amber-600 text-white"
-                  : "bg-white text-amber-700 border border-amber-200 hover:bg-amber-50"
-              }`}
-            >
-              Segera Habis ({metrics.expiringSoonTenants})
-            </button>
-            <button
-              onClick={() => setStatusFilter("expired")}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition cursor-pointer shrink-0 ${
-                statusFilter === "expired"
-                  ? "bg-rose-700 text-white"
-                  : "bg-white text-rose-700 border border-rose-200 hover:bg-rose-50"
-              }`}
-            >
-              Expired ({metrics.expiredTenants})
-            </button>
+              <FilterChoiceGroup
+                legend="Status langganan"
+                type="radio"
+                options={[
+                  { value: "all", label: `Semua (${tenantRows.length})` },
+                  { value: "active", label: `Aktif (${metrics.activeTenants})` },
+                  { value: "expiring_soon", label: `Segera habis (${metrics.expiringSoonTenants})` },
+                  { value: "expired", label: `Expired (${metrics.expiredTenants})` },
+                ]}
+                selected={[statusFilter]}
+                onChange={(val) =>
+                  setStatusFilter(val as "all" | "active" | "expiring_soon" | "expired")
+                }
+              />
+            </FilterPanel>
           </div>
         </div>
 

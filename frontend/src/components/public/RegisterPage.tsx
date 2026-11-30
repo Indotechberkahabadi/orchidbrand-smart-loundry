@@ -279,7 +279,7 @@ export const RegisterPage: React.FC = () => {
 
           <h1 className="text-xl xl:text-2xl 2xl:text-3xl font-extrabold tracking-tight text-slate-900 leading-snug gsap-reg-hero">
             Kelola Mudah,{" "}
-            <span className="bg-gradient-to-r from-blue-700 via-blue-600 to-sky-600 bg-clip-text text-transparent">
+            <span className="text-blue-700">
               Tumbuh Lebih Terarah.
             </span>
           </h1>
@@ -610,7 +610,7 @@ export const RegisterPage: React.FC = () => {
               disabled={loading}
               className="relative flex w-full h-11 sm:h-12 items-center justify-center gap-2 rounded-xl bg-blue-700 hover:bg-blue-800 px-4 text-sm font-bold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-65 cursor-pointer"
             >
-              <span>Daftar & Mulai Trial {trialDays} Hari Gratis</span>
+              <span>Mulai Trial Gratis</span>
               {loading ? (
                 <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-white" />
               ) : (
@@ -733,14 +733,6 @@ export const RegisterPage: React.FC = () => {
                     animate={{ opacity: 1, x: 0 }}
                     className="space-y-3"
                   >
-                    <div className="rounded-2xl bg-blue-50 p-3 border border-blue-200 text-xs text-blue-900 leading-relaxed">
-                      <p className="font-bold mb-0.5">
-                        Transparansi Biaya Tanpa Jebakan:
-                      </p>
-                      <p className="text-blue-800 text-[11px]">
-                        Semua outlet baru menikmati masa trial 7 hari penuh dengan biaya <strong>Rp 0 (Gratis)</strong>. Tidak memerlukan kartu kredit untuk memulai.
-                      </p>
-                    </div>
 
                     {/* Komponen Ringkasan Harga Lengkap */}
                     <RegisterPriceSummary

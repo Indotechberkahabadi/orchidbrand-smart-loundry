@@ -1,4 +1,4 @@
-import { pgTable, text, doublePrecision, integer, timestamp, boolean } from "drizzle-orm/pg-core";
+import { pgTable, text, doublePrecision, integer, timestamp, boolean, jsonb, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 // ==========================================
 // 1. Core Users & Tenants
@@ -90,6 +90,7 @@ export const orders = pgTable("orders", {
   completedAt: text("completed_at"),
   paidAt: text("paid_at"), // ISO timestamp when payment was received
   paidShiftId: text("paid_shift_id"), // Cashier shift ID during which payment was accepted
+  replacesOrderId: text("replaces_order_id").references((): AnyPgColumn => orders.id),
 });
 
 export const services = pgTable("services", {
@@ -131,6 +132,28 @@ export const shifts = pgTable("shifts", {
   status: text("status").notNull().default("open"), // 'open' | 'closed'
   notes: text("notes"),
   createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
+});
+
+export const orderCashEntries = pgTable("order_cash_entries", {
+  id: text("id").primaryKey(),
+  orderId: text("order_id").notNull().references(() => orders.id),
+  tenantId: text("tenant_id").notNull().references(() => tenants.id),
+  kind: text("kind", { enum: ["receipt", "refund"] }).notNull(),
+  amount: doublePrecision("amount").notNull(),
+  method: text("method", { enum: ["cash", "qris", "transfer", "ewallet"] }).notNull(),
+  occurredAt: text("occurred_at").notNull(),
+  shiftId: text("shift_id").references(() => shifts.id),
+});
+
+export const orderFinancialAudit = pgTable("order_financial_audit", {
+  id: text("id").primaryKey(),
+  orderId: text("order_id").notNull().references(() => orders.id),
+  actorId: text("actor_id").notNull().references(() => users.id),
+  action: text("action").notNull(),
+  reason: text("reason").notNull(),
+  beforeState: jsonb("before_state").notNull(),
+  afterState: jsonb("after_state").notNull(),
+  createdAt: text("created_at").notNull(),
 });
 
 export const waLogs = pgTable("wa_logs", {

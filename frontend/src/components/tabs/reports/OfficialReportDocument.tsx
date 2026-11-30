@@ -1,4 +1,7 @@
 import React from "react";
+import { CashMovementTable } from "./CashMovementTable";
+import type { CashReportRow } from "../../../utils/orderCash";
+import { WIB_TIME_ZONE } from "../../../utils/businessDate";
 import { Tenant, Order } from "../../../types";
 import { ReportMetrics, ServiceBreakdownItem } from "./useReportData";
 
@@ -8,6 +11,7 @@ interface OfficialReportDocumentProps {
   metrics: ReportMetrics;
   serviceBreakdown: ServiceBreakdownItem[];
   filteredOrders: Order[];
+  cashMovements: CashReportRow[];
   tenants?: Tenant[];
 }
 
@@ -17,6 +21,7 @@ export const OfficialReportDocument: React.FC<OfficialReportDocumentProps> = ({
   metrics,
   serviceBreakdown,
   filteredOrders,
+  cashMovements,
   tenants = [],
 }) => {
   const isMultiTenant = activeTenant.id === "all";
@@ -77,7 +82,7 @@ export const OfficialReportDocument: React.FC<OfficialReportDocumentProps> = ({
           Periode Pemeriksaan: <strong className="text-zinc-900 font-bold">{dateRangeLabel}</strong>
           {" "}| Dicetak pada:{" "}
           <strong className="text-zinc-900">
-            {new Date().toLocaleDateString("id-ID", {
+            {new Date().toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE,
               day: "numeric",
               month: "long",
               year: "numeric",
@@ -86,27 +91,27 @@ export const OfficialReportDocument: React.FC<OfficialReportDocumentProps> = ({
         </p>
       </div>
 
-      {/* 1. Rekapitulasi Laba Rugi Eksekutif */}
+      {/* 1. Ringkasan Arus Kas */}
       <div className="mb-6">
         <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wider mb-2 border-l-3 border-blue-900 pl-2">
-          1. Rekapitulasi Laba Rugi & Indikator Finansial
+          1. Ringkasan Arus Kas
         </h3>
         <table className="w-full text-xs border border-zinc-300">
           <tbody className="divide-y divide-zinc-200">
             <tr className="bg-zinc-50 font-semibold">
-              <td className="p-2.5 text-zinc-800">Total Pemasukan Bruto (Omset Transaksi Lunas)</td>
+              <td className="p-2.5 text-zinc-800">Uang Masuk</td>
               <td className="p-2.5 text-right font-mono text-emerald-800 font-bold">
                 Rp {metrics.totalRevenue.toLocaleString("id-ID")}
               </td>
             </tr>
             <tr>
-              <td className="p-2 text-zinc-700">Piutang Pelanggan (Pesanan Belum Dilunasi)</td>
+              <td className="p-2 text-zinc-700">Piutang Pelanggan Saat Ini</td>
               <td className="p-2 text-right font-mono text-amber-800 font-medium">
                 Rp {metrics.pendingRevenue.toLocaleString("id-ID")}
               </td>
             </tr>
             <tr>
-              <td className="p-2 text-zinc-700">Total Beban Pengeluaran Operasional</td>
+              <td className="p-2 text-zinc-700">Uang Keluar</td>
               <td className="p-2 text-right font-mono text-rose-800 font-medium">
                 (Rp {metrics.totalExpense.toLocaleString("id-ID")})
               </td>
@@ -177,7 +182,7 @@ export const OfficialReportDocument: React.FC<OfficialReportDocumentProps> = ({
       <div className="mb-8">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wider border-l-3 border-blue-900 pl-2">
-            3. Buku Besar Transaksi ({filteredOrders.length} Pesanan)
+            Riwayat Pesanan ({filteredOrders.length})
           </h3>
           <span className="text-[10px] text-zinc-500 font-mono">
             Urutan Kronologis Sesuai Filter
@@ -229,7 +234,7 @@ export const OfficialReportDocument: React.FC<OfficialReportDocumentProps> = ({
                       {o.invoiceNo}
                     </td>
                     <td className="p-2 text-zinc-600 whitespace-nowrap">
-                      {new Date(o.createdAt).toLocaleDateString("id-ID", {
+                      {new Date(o.createdAt).toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE,
                         day: "numeric",
                         month: "short",
                         year: "2-digit",
@@ -292,6 +297,11 @@ export const OfficialReportDocument: React.FC<OfficialReportDocumentProps> = ({
           )}
         </table>
       </div>
+
+      <section className="mt-6">
+        <h3 className="text-sm font-semibold">Detail arus kas</h3>
+        <CashMovementTable rows={cashMovements} />
+      </section>
 
       {/* 4. Kolom Tanda Tangan & Pengesahan Resmi */}
       <div className="grid grid-cols-2 gap-8 text-center text-xs pt-6 border-t border-zinc-300 mt-8 print:mt-12">

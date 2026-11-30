@@ -46,11 +46,11 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
     }
   };
 
-  const openedTimeStr = new Date(currentShift.openedAt).toLocaleTimeString("id-ID", {
+  const openedTimeStr = new Date(currentShift.openedAt).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta",
     hour: "2-digit",
     minute: "2-digit",
   });
-  const openedDateStr = new Date(currentShift.openedAt).toLocaleDateString("id-ID", {
+  const openedDateStr = new Date(currentShift.openedAt).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta",
     day: "numeric",
     month: "short",
   });
@@ -111,7 +111,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
                 Total Uang Masuk Tunai Sistem ({currentShift.ordersCount || 0} order)
               </span>
               <span className="font-semibold text-emerald-600">
-                + Rp {systemCash.toLocaleString("id-ID")}
+                {systemCash >= 0 ? "+" : "−"} Rp {Math.abs(systemCash).toLocaleString("id-ID")}
               </span>
             </div>
             <div className="pt-2 border-t border-zinc-200 flex justify-between items-center font-bold text-sm text-zinc-900">
