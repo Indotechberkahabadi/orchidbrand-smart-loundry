@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "../db";
 import { plans, tenants, users, subscriptionEvents } from "../db/schema";
 import { today } from "../utils/date";
@@ -25,6 +25,15 @@ export async function changeLifecycle(kind: "branch" | "user", id: string, actio
     const [record] = kind === "branch" ? await tx.select().from(tenants).where(eq(tenants.id, id)) : await tx.select().from(users).where(eq(users.id, id));
     if (!record) throw new Error("Data tidak ditemukan");
     const user = kind === "user" ? record as typeof users.$inferSelect : null;
+    if (kind === "user" && id === actorId && action !== "active") {
+      throw new Error("Tidak dapat menonaktifkan atau mengarsipkan akun sendiri");
+    }
+    if (kind === "user" && user?.role === "superadmin" && action !== "active") {
+      const otherAdmins = await tx.select({ id: users.id }).from(users).where(
+        and(eq(users.role, "superadmin"), eq(users.status, "active"), isNull(users.archivedAt), isNull(users.suspendedAt), ne(users.id, id)),
+      );
+      if (otherAdmins.length === 0) throw new Error("Minimal satu akun Superadmin aktif harus dipertahankan");
+    }
     let ownerId = kind === "branch" ? (record as typeof tenants.$inferSelect).userId : user?.id;
     if (user?.role === "staff") {
       const [branch] = user.tenantId ? await tx.select().from(tenants).where(eq(tenants.id, user.tenantId)) : [];
@@ -33,7 +42,15 @@ export async function changeLifecycle(kind: "branch" | "user", id: string, actio
     if (!ownerId) throw new Error("Owner tidak ditemukan");
     await tx.select().from(users).where(eq(users.id, ownerId)).for("update");
     if (action === "active" && (kind === "branch" || user?.role === "staff")) await assertActiveQuota(tx, ownerId, kind === "branch" ? "branch" : "staff", id);
-    const values = action === "archive" ? { archivedAt: new Date().toISOString(), status: "inactive" } : { archivedAt: null, suspendedAt: action === "inactive" ? new Date().toISOString() : null, status: action };
+    if (action === "inactive" && record.archivedAt) {
+      throw new Error("Akun atau cabang sudah diarsipkan; pulihkan ke aktif terlebih dahulu");
+    }
+    const nowIso = new Date().toISOString();
+    const values = action === "archive"
+      ? { archivedAt: record.archivedAt || nowIso, status: "inactive" }
+      : action === "active"
+        ? { archivedAt: null, suspendedAt: null, status: "active" }
+        : { suspendedAt: nowIso, status: "inactive" };
     if (kind === "branch") {
       await tx.update(tenants).set(values).where(eq(tenants.id, id));
       await tx.insert(subscriptionEvents).values({ id: crypto.randomUUID(), tenantId: id, eventType: `branch_${action}`, eventDate: today(), metadata: JSON.stringify({ actorId }) });

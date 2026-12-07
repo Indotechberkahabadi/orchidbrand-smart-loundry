@@ -48,8 +48,11 @@ export function OrderFinancialModal({ order, onClose, onSaved }: {
     api.get<{ success: boolean; data: CashierShift[] }>("/api/shifts/history", options)
       .then(response => {
         if (controller.signal.aborted) return;
-        if (response.success) setShiftList(response.data.filter(shift => shift.status === "open"));
-        else setShiftError(true);
+        if (response.success) {
+          const activeOpen = response.data.filter(shift => shift.status === "open");
+          setShiftList(activeOpen);
+          if (activeOpen.length === 1) setRefundShift(activeOpen[0].id);
+        } else setShiftError(true);
       })
       .catch(() => { if (!controller.signal.aborted) setShiftError(true); });
     return () => controller.abort();

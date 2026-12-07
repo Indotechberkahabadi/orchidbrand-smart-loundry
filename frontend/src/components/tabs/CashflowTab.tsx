@@ -1,15 +1,10 @@
-import { businessDateKey } from "../../utils/businessDate";
 import { orderCashRows } from "../../utils/orderCash";
 import React, { useState, useMemo } from "react";
-import { Plus, TrendingUp, TrendingDown, DollarSign, Trash2, Store, CheckCircle2, Calculator } from "lucide-react";
-import { CashflowStats, Expense, Order, DateFilterPreset, Role, Tenant } from "../../types";
-import {
-  ShadcnDataTable,
-  ColumnDef,
-  filterByDatePreset,
-} from "../common/ShadcnDataTable";
+import { Plus, TrendingUp, DollarSign, Trash2, Store, CheckCircle2, Calculator } from "lucide-react";
+import { CashflowStats, Expense, Order, Role, Tenant } from "../../types";
+import { DataTable, DataTableColumn } from "../common/DataTable";
+import { CompactMetricStrip, PageToolbar } from "../common/PageToolbar";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
-import { FilterChoiceGroup, FilterPanel } from "../common/FilterPanel";
 import { formatCurrency, formatSignedCurrency } from "../../utils/formatUtils";
 import { ShiftHistorySection } from "./ShiftHistorySection";
 
@@ -23,6 +18,7 @@ interface CashflowTabProps {
   enableCashierShift?: boolean;
   onOpenExpenseModal: (defaultType?: "income" | "expense") => void;
   onDeleteExpense: (id: string) => void;
+  hidePageHeader?: boolean;
 }
 
 interface CashflowItem {
@@ -49,15 +45,13 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
   enableCashierShift = true,
   onOpenExpenseModal,
   onDeleteExpense,
+  hidePageHeader = false,
 }) => {
   const isSuperAdmin = currentUserRole === "superadmin";
 
   const [activeSubView, setActiveSubView] = useState<"transactions" | "shifts">("transactions");
   const [searchQuery, setSearchQuery] = useState("");
-  const [datePreset, setDatePreset] = useState<DateFilterPreset>("all");
-  const [typeFilter, setTypeFilter] = useState<"all" | "income" | "expense">("all");
-  const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [tenantFilter, setTenantFilter] = useState<string>("all");
+  const [visibleTransactions, setVisibleTransactions] = useState<CashflowItem[] | null>(null);
 
   // Gabungkan Pemasukan dari Order dan Pencatatan Kas Manual
   const unifiedTransactions = useMemo<CashflowItem[]>(() => {
@@ -84,27 +78,20 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
     return [...orderItems, ...manualItems].sort((a, b) => b.date.localeCompare(a.date));
   }, [orders, expenses]);
 
-  // Filter transaksi
-  const filteredTransactions = useMemo(() => {
-    return unifiedTransactions.filter((item) => {
-      const matchSearch =
-        item.notes.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.category.toLowerCase().includes(searchQuery.toLowerCase());
+  // Distinct categories from all transactions
+  const categories = useMemo(() => {
+    return Array.from(new Set(unifiedTransactions.map((e) => e.category)));
+  }, [unifiedTransactions]);
 
-      const matchType = typeFilter === "all" || item.type === typeFilter;
-      const matchCategory = categoryFilter === "all" || item.category === categoryFilter;
-      const matchDate = filterByDatePreset(item.date, datePreset);
-      const matchTenant = tenantFilter === "all" || item.tenantId === tenantFilter;
-
-      return matchSearch && matchType && matchCategory && matchDate && matchTenant;
-    });
-  }, [unifiedTransactions, searchQuery, typeFilter, categoryFilter, datePreset, tenantFilter]);
-
-  // Table Columns (maksimal 2 kata per header)
-  const columns: ColumnDef<CashflowItem>[] = [
+  // Table Columns
+  const columns = useMemo<DataTableColumn<CashflowItem>[]>(() => [
     {
       id: "date",
       header: "Tanggal",
+      pin: "left",
+      enableHiding: false,
+      accessorFn: (item) => item.date,
+      filter: { kind: "date" },
       cell: (item) => (
         <span className="font-mono text-zinc-600 text-xs whitespace-nowrap">{item.date}</span>
       ),
@@ -114,6 +101,16 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
           {
             id: "outlet",
             header: "Cabang",
+            accessorFn: (item: CashflowItem) =>
+              tenants.find((t) => t.id === item.tenantId)?.outletName || item.tenantId || "Outlet",
+            filter:
+              tenants.length > 0
+                ? {
+                    kind: "choices" as const,
+                    options: tenants.map((t) => ({ value: t.id, label: t.outletName })),
+                  }
+                : undefined,
+            filterValues: (item: CashflowItem) => (item.tenantId ? [item.tenantId] : []),
             cell: (item: CashflowItem) => {
               const outlet = tenants.find((t) => t.id === item.tenantId);
               return (
@@ -131,6 +128,15 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
     {
       id: "type",
       header: "Jenis",
+      accessorFn: (item) => (item.type === "income" ? "Pemasukan" : "Pengeluaran"),
+      filter: {
+        kind: "choices",
+        options: [
+          { value: "income", label: "Pemasukan" },
+          { value: "expense", label: "Pengeluaran" },
+        ],
+      },
+      filterValues: (item) => [item.type],
       cell: (item) =>
         item.type === "income" ? (
           <span className="inline-flex items-center text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md whitespace-nowrap shrink-0">
@@ -145,6 +151,15 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
     {
       id: "category",
       header: "Kategori",
+      accessorFn: (item) => item.category,
+      filter:
+        categories.length > 0
+          ? {
+              kind: "choices",
+              options: categories.map((cat) => ({ value: cat, label: cat })),
+            }
+          : undefined,
+      filterValues: (item) => [item.category],
       cell: (item) => (
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="inline-flex items-center text-[10px] font-semibold bg-zinc-100 text-zinc-800 border border-zinc-200 px-2 py-0.5 rounded-md whitespace-nowrap">
@@ -166,14 +181,19 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
     {
       id: "notes",
       header: "Keterangan",
+      accessorFn: (item) => item.notes,
       cell: (item) => <span className="text-zinc-700 text-xs font-medium">{item.notes}</span>,
     },
     {
       id: "amount",
       header: "Nominal",
+      align: "right",
+      accessorFn: (item) => item.amount,
+      filter: { kind: "number" },
+      exportValue: (item) => (item.type === "income" ? item.amount : -item.amount),
       cell: (item) => (
         <span
-          className={`font-bold text-xs whitespace-nowrap ${
+          className={`font-bold text-xs whitespace-nowrap tabular-nums ${
             item.type === "income" ? "text-emerald-700" : "text-rose-700"
           }`}
         >
@@ -185,6 +205,11 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
       id: "actions",
       header: "Aksi",
       align: "right",
+      pin: "right",
+      enableHiding: false,
+      enableSorting: false,
+      excludeFromExport: true,
+      accessorFn: (item) => item.id,
       cell: (item) =>
         isSuperAdmin ? (
           <span
@@ -198,14 +223,23 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
             )}
           </span>
         ) : item.source === "manual" ? (
-          <button
-            type="button"
-            onClick={() => onDeleteExpense(item.id)}
-            className="text-zinc-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition cursor-pointer"
-            title="Hapus Catatan"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+          item.isAutoGenerated === "true" ? (
+            <span
+              className="inline-flex items-center text-[10px] font-mono text-zinc-400 px-1.5 py-0.5"
+              title="Catatan otomatis sistem tidak dapat dihapus manual"
+            >
+              Sistem
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onDeleteExpense(item.id)}
+              className="text-zinc-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition cursor-pointer"
+              title="Hapus Catatan"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )
         ) : (
           <span
             className="inline-flex items-center gap-1 text-[10px] text-zinc-400 font-medium px-1.5 py-0.5"
@@ -215,73 +249,59 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
           </span>
         ),
     },
-  ];
+  ], [isSuperAdmin, tenants, categories, onDeleteExpense]);
 
-  // Distinct categories from all transactions
-  const categories = useMemo(() => {
-    return Array.from(new Set(unifiedTransactions.map((e) => e.category)));
-  }, [unifiedTransactions]);
-
-  // Dynamic calculations according to tenant filter
+  // Dynamic calculations matching active table filters
+  const metricSource = visibleTransactions ?? unifiedTransactions;
   const dynamicIncome = useMemo(
     () =>
-      unifiedTransactions
-        .filter((t) => (tenantFilter === "all" || t.tenantId === tenantFilter) && t.type === "income" && filterByDatePreset(t.date, datePreset))
+      metricSource
+        .filter((t) => t.type === "income")
         .reduce((sum, t) => sum + t.amount, 0),
-    [unifiedTransactions, tenantFilter, datePreset]
+    [metricSource]
   );
   const dynamicExpense = useMemo(
     () =>
-      unifiedTransactions
-        .filter((t) => (tenantFilter === "all" || t.tenantId === tenantFilter) && t.type === "expense" && filterByDatePreset(t.date, datePreset))
+      metricSource
+        .filter((t) => t.type === "expense")
         .reduce((sum, t) => sum + t.amount, 0),
-    [unifiedTransactions, tenantFilter, datePreset]
+    [metricSource]
   );
   const dynamicNetProfit = dynamicIncome - dynamicExpense;
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        {isSuperAdmin ? (
-          <div>
-            <h2 className="text-lg font-bold text-zinc-900 tracking-tight">Arus Kas</h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Pencatatan pemasukan dan pengeluaran seluruh cabang.
-            </p>
-          </div>
-        ) : (
-          <div>
-            <h2 className="text-lg font-bold text-zinc-900 tracking-tight">Buku Kas</h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Pencatatan pemasukan laundry dan pengeluaran operasional.
-            </p>
-          </div>
-        )}
-
-        {!isSuperAdmin && (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenExpenseModal("income")}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-3 py-2 rounded-lg text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-            >
-              <TrendingUp className="w-3.5 h-3.5" /> Catat Pemasukan
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenExpenseModal("expense")}
-              className="bg-zinc-900 hover:bg-zinc-800 text-white font-semibold px-3 py-2 rounded-lg text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" /> Catat Pengeluaran
-            </button>
-          </div>
-        )}
-      </div>
+    <div className="space-y-3.5">
+      {!hidePageHeader && (
+        <PageToolbar
+          title={isSuperAdmin ? "Arus Kas" : "Buku Kas"}
+          actions={
+            !isSuperAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenExpenseModal("income")}
+                  className="min-h-9 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-3 rounded-lg text-xs inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                >
+                  <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Catat Pemasukan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenExpenseModal("expense")}
+                  className="min-h-9 bg-zinc-900 hover:bg-zinc-800 text-white font-semibold px-3 rounded-lg text-xs inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Catat Pengeluaran</span>
+                </button>
+              </>
+            ) : undefined
+          }
+        />
+      )}
 
       {/* Sub-view switcher (Tampil jika superadmin atau fitur shift aktif) */}
       {(isSuperAdmin || enableCashierShift !== false) && (
-        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 w-fit max-w-full overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 w-fit max-w-full overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setActiveSubView("transactions")}
@@ -309,175 +329,66 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
       )}
 
       {activeSubView === "shifts" && (isSuperAdmin || enableCashierShift !== false) ? (
-        <ShiftHistorySection tenantId={tenantFilter !== "all" ? tenantFilter : tenantId || "all"} />
+        <ShiftHistorySection tenantId={tenantId || "all"} />
       ) : (
         <>
-          {/* 3 Metric Cards dengan Modern Gradient Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            {/* Pemasukan - Mint Emerald */}
-            <div className="rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/90 via-teal-50/40 to-white p-4 sm:p-5 shadow-sm relative overflow-hidden group hover:border-emerald-300 transition">
-              <div className="flex items-center justify-between text-xs text-emerald-800 font-semibold">
-                <span>Pemasukan</span>
-                <div className="w-8 h-8 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-xs">
-                  <TrendingUp className="w-4 h-4" />
-                </div>
-              </div>
-              <div className="text-xl sm:text-2xl font-bold text-emerald-950 mt-2.5 tracking-tight">
-                Rp {dynamicIncome.toLocaleString("id-ID")}
-              </div>
-              <p className="text-[11px] text-emerald-700/90 font-medium mt-1 truncate">
-                Belum tertagih: Rp {stats.pendingPaymentAmount.toLocaleString("id-ID")}
-              </p>
-            </div>
+          <CompactMetricStrip
+            items={[
+              {
+                id: "income",
+                label: "Pemasukan",
+                value: `Rp ${dynamicIncome.toLocaleString("id-ID")}`,
+                hint: `Belum tertagih: Rp ${stats.pendingPaymentAmount.toLocaleString("id-ID")}`,
+                tone: "emerald",
+              },
+              {
+                id: "expense",
+                label: "Pengeluaran",
+                value: `Rp ${dynamicExpense.toLocaleString("id-ID")}`,
+                hint: "Total beban operasional",
+                tone: "rose",
+              },
+              {
+                id: "net",
+                label: "Laba Bersih",
+                value: formatCurrency(dynamicNetProfit),
+                hint: "Pemasukan dikurangi pengeluaran",
+                tone: "blue",
+              },
+            ]}
+          />
 
-            {/* Pengeluaran - Rose Vibrant */}
-            <div className="rounded-2xl border border-rose-200/90 bg-gradient-to-br from-rose-50/90 via-pink-50/40 to-white p-4 sm:p-5 shadow-sm relative overflow-hidden group hover:border-rose-300 transition">
-              <div className="flex items-center justify-between text-xs text-rose-800 font-semibold">
-                <span>Pengeluaran</span>
-                <div className="w-8 h-8 rounded-xl bg-rose-500 text-white flex items-center justify-center shadow-xs">
-                  <TrendingDown className="w-4 h-4" />
-                </div>
-              </div>
-              <div className="text-xl sm:text-2xl font-bold text-rose-950 mt-2.5 tracking-tight">
-                Rp {dynamicExpense.toLocaleString("id-ID")}
-              </div>
-              <p className="text-[11px] text-rose-700/90 font-medium mt-1 truncate">Total beban operasional</p>
-            </div>
-
-            {/* Laba Bersih - Highlighted Card */}
-            <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 sm:p-5 shadow-xs relative overflow-hidden group hover:border-blue-300 transition">
-              <div className="flex items-center justify-between text-xs text-blue-800 font-bold">
-                <span>Laba Bersih</span>
-                <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
-                  <DollarSign className="w-4 h-4" />
-                </div>
-              </div>
-              <div className="text-xl sm:text-2xl font-bold text-zinc-900 mt-2.5 tracking-tight">
-                {formatCurrency(dynamicNetProfit)}
-              </div>
-              <p className="text-[11px] text-blue-700 font-medium mt-1 truncate">Pemasukan dikurangi pengeluaran</p>
-            </div>
-          </div>
-
-      {/* Unified Transactions Table using ShadcnDataTable */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-zinc-900 text-sm">Arus Transaksi</h3>
-          <span className="text-xs text-zinc-500">{filteredTransactions.length} transaksi</span>
-        </div>
-
-        <ShadcnDataTable
-          data={filteredTransactions}
-          columns={columns}
-          keyExtractor={(item) => item.id}
-          searchPlaceholder="Cari transaksi..."
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          paginationResetKey={JSON.stringify({
-            datePreset,
-            typeFilter,
-            categoryFilter,
-            tenantFilter,
-          })}
-          customFilters={
-            <FilterPanel
-              title="Filter arus kas"
-              activeCount={
-                [
-                  datePreset !== "all",
-                  typeFilter !== "all",
-                  categoryFilter !== "all",
-                  isSuperAdmin && tenants.length > 0 && tenantFilter !== "all",
-                ].filter(Boolean).length
-              }
-              onReset={() => {
-                setDatePreset("all");
-                setTypeFilter("all");
-                setCategoryFilter("all");
-                setTenantFilter("all");
-              }}
-            >
-              <FilterChoiceGroup
-                legend="Periode"
-                type="radio"
-                options={[
-                  { value: "all", label: "Semua waktu" },
-                  { value: "today", label: "Hari ini" },
-                  { value: "this_week", label: "Minggu ini" },
-                  { value: "this_month", label: "Bulan ini" },
-                  { value: "this_year", label: "Tahun ini" },
-                ]}
-                selected={[datePreset]}
-                onChange={(val) => setDatePreset(val as DateFilterPreset)}
-                columns="grid-cols-2 sm:grid-cols-3"
-              />
-
-              <div className="border-t border-zinc-200 pt-4">
-                <FilterChoiceGroup
-                  legend="Jenis transaksi"
-                  type="radio"
-                  options={[
-                    { value: "all", label: "Semua jenis" },
-                    { value: "income", label: "Pemasukan" },
-                    { value: "expense", label: "Pengeluaran" },
+          <DataTable
+            tableId="cashflow"
+            label="Arus Transaksi"
+            data={unifiedTransactions}
+            columns={columns}
+            keyExtractor={(item) => item.id}
+            searchPlaceholder="Cari transaksi (keterangan, kategori)..."
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchText={(item) => `${item.date} ${item.category} ${item.notes}`}
+            onFilteredRowsChange={setVisibleTransactions}
+            exportFilename="buku-kas-cleanique.csv"
+            emptyMessage="Belum ada transaksi arus kas."
+            emptyContent={
+              unifiedTransactions.length === 0 ? (
+                <EmptyStateWalkthrough
+                  icon={<DollarSign className="w-5 h-5 text-zinc-400" />}
+                  title="Belum Ada Transaksi Arus Kas"
+                  description="Catatan pemasukan dari pesanan laundry dan pengeluaran operasional toko Anda akan tercantum secara realtime di sini."
+                  tips={[
+                    "Pemasukan otomatis tercatat saat kasir menerima pembayaran pesanan pelanggan (Tunai, QRIS, Transfer).",
+                    "Gunakan tombol Catat Pengeluaran untuk mencatat belanja deterjen, plastik, token listrik, atau operasional lain.",
+                    "Seluruh data kas tersinkronisasi otomatis dengan rekapitulasi shift kasir dan pembukuan laba-rugi toko.",
                   ]}
-                  selected={[typeFilter]}
-                  onChange={(val) => setTypeFilter(val as "all" | "income" | "expense")}
-                  columns="grid-cols-3"
                 />
-              </div>
-
-              {categories.length > 0 && (
-                <div className="border-t border-zinc-200 pt-4">
-                  <FilterChoiceGroup
-                    legend="Kategori"
-                    type="radio"
-                    options={[
-                      { value: "all", label: "Semua kategori" },
-                      ...categories.map((cat) => ({ value: cat, label: cat })),
-                    ]}
-                    selected={[categoryFilter]}
-                    onChange={(val) => setCategoryFilter(val)}
-                    columns="grid-cols-1 sm:grid-cols-2"
-                  />
-                </div>
-              )}
-
-              {isSuperAdmin && tenants.length > 0 && (
-                <div className="border-t border-zinc-200 pt-4">
-                  <FilterChoiceGroup
-                    legend="Cabang"
-                    type="radio"
-                    options={[
-                      { value: "all", label: "Semua cabang" },
-                      ...tenants.map((t) => ({ value: t.id, label: t.outletName })),
-                    ]}
-                    selected={[tenantFilter]}
-                    onChange={(val) => setTenantFilter(val)}
-                    columns="grid-cols-1 sm:grid-cols-2"
-                  />
-                </div>
-              )}
-            </FilterPanel>
-          }
-          emptyMessage="Belum ada transaksi arus kas."
-          emptyContent={
-            <EmptyStateWalkthrough
-              icon={<DollarSign className="w-5 h-5 text-zinc-400" />}
-              title="Belum Ada Transaksi Arus Kas"
-              description="Catatan pemasukan dari pesanan laundry dan pengeluaran operasional toko Anda akan tercantum secara realtime di sini."
-              tips={[
-                "Pemasukan otomatis tercatat saat kasir menerima pembayaran pesanan pelanggan (Tunai, QRIS, Transfer).",
-                "Gunakan tombol Catat Pengeluaran untuk mencatat belanja deterjen, plastik, token listrik, atau operasional lain.",
-                "Seluruh data kas tersinkronisasi otomatis dengan rekapitulasi shift kasir dan pembukuan laba-rugi toko.",
-              ]}
-            />
-          }
-          initialPageSize={10}
-        />
-      </div>
-    </>
-  )}
-</div>
-);
+              ) : undefined
+            }
+            initialPageSize={10}
+          />
+        </>
+      )}
+    </div>
+  );
 };

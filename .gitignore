@@ -140,6 +140,7 @@ coverage/
 tmp/
 temp/
 scratch/
+.impeccable/
 
 # --- Documentation & Internal Notes ---
 docs/
@@ -152,8 +153,8 @@ docs/adr/**
 !docs/adr/0002-stacked-subscription-discounts.md
 !docs/adr/0003-qris-saas-payment-evidence.md
 !docs/adr/0004-single-active-owner-invoice.md
-
-
-
+!docs/adr/0005-midtrans-fallback-and-premium-gating.md
+!docs/adr/0006-single-service-catalog-and-cash-ledger.md
+!docs/adr/0007-page-toolbar-and-tanstack-data-table.md
 !docs/VPS_RELEASE_RUNBOOK.md
 !docs/DEPENDENCY_AUDIT.md

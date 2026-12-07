@@ -1,6 +1,6 @@
 import { businessDateKey, WIB_TIME_ZONE } from "../../../utils/businessDate";
 import { cashReportRows, orderPaymentLabel } from "../../../utils/orderCash";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import * as XLSX from "xlsx";
 import { Order, Expense, Tenant } from "../../../types";
 import { useToast } from "../../common/ToastContext";
@@ -56,10 +56,13 @@ export function useReportData({
 }: UseReportDataProps) {
   const toast = useToast();
 
-  // Tenant Selection Filter (Dukungan Audit Super Admin)
+  // Tenant Selection Filter (Dukungan Audit Super Admin & Sinkronisasi Outlet Aktif)
   const [selectedTenantId, setSelectedTenantId] = useState<string>(
     currentTenantId === "all" ? "all" : currentTenantId
   );
+  useEffect(() => {
+    setSelectedTenantId(currentTenantId === "all" ? "all" : currentTenantId);
+  }, [currentTenantId]);
 
   // Filters: Rentang Waktu (Date Range)
   const [startDate, setStartDate] = useState(
@@ -174,13 +177,19 @@ export function useReportData({
     const profitMargin = totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : "0";
 
     const effectiveOrders = filteredOrders.filter(order => order.status !== "cancelled");
-    const totalKg = effectiveOrders
-      .filter((o) => o.unit.toLowerCase() === "kg")
-      .reduce((sum, o) => sum + o.weightOrQty, 0);
+    const parsedOrderItems = effectiveOrders.flatMap((o) => {
+      if (Array.isArray(o.items) && o.items.length > 0) {
+        return o.items;
+      }
+      return [{ serviceType: o.serviceType, weightOrQty: o.weightOrQty, unit: o.unit, pricePerUnit: o.pricePerUnit, subtotal: o.totalAmount }];
+    });
+    const totalKg = parsedOrderItems
+      .filter((it) => (it.unit || "").toLowerCase() === "kg")
+      .reduce((sum, it) => sum + (Number(it.weightOrQty) || 0), 0);
 
-    const totalPcs = effectiveOrders
-      .filter((o) => o.unit.toLowerCase() === "pcs")
-      .reduce((sum, o) => sum + o.weightOrQty, 0);
+    const totalPcs = parsedOrderItems
+      .filter((it) => (it.unit || "").toLowerCase() === "pcs")
+      .reduce((sum, it) => sum + (Number(it.weightOrQty) || 0), 0);
 
     const paidCount = cashMovements.filter(entry => entry.orderId && entry.type === "income").length;
     const unpaidCount = outstanding.length;
@@ -199,16 +208,27 @@ export function useReportData({
     };
   }, [filteredOrders, cashMovements, orders, selectedTenantId, endDate]);
 
-  // Breakdown by Service Type
+  // Breakdown by Service Type (per item layanan agar order multi-layanan akurat)
   const serviceBreakdown: ServiceBreakdownItem[] = useMemo(() => {
     const map: Record<string, { count: number; total: number; qty: number; unit: string }> = {};
     filteredOrders.filter(order => order.status !== "cancelled").forEach((o) => {
-      if (!map[o.serviceType]) {
-        map[o.serviceType] = { count: 0, total: 0, qty: 0, unit: o.unit };
+      const lines = Array.isArray(o.items) && o.items.length > 0
+        ? o.items
+        : [{ serviceType: o.serviceType, weightOrQty: o.weightOrQty, unit: o.unit, pricePerUnit: o.pricePerUnit, subtotal: o.totalAmount }];
+      const seenInOrder = new Set<string>();
+      for (const line of lines) {
+        const key = line.serviceType || o.serviceType;
+        if (!map[key]) {
+          map[key] = { count: 0, total: 0, qty: 0, unit: line.unit || o.unit };
+        }
+        if (!seenInOrder.has(key)) {
+          map[key].count += 1;
+          seenInOrder.add(key);
+        }
+        const subtotal = Number(line.subtotal) || Math.round((Number(line.weightOrQty) || 0) * (Number(line.pricePerUnit) || 0));
+        map[key].total += subtotal;
+        map[key].qty += Number(line.weightOrQty) || 0;
       }
-      map[o.serviceType].count += 1;
-      map[o.serviceType].total += o.totalAmount;
-      map[o.serviceType].qty += o.weightOrQty;
     });
     const totalSalesAllServices = Object.values(map).reduce((sum, item) => sum + item.total, 0);
     return Object.entries(map)
@@ -544,12 +564,14 @@ export function useReportData({
         entry.type === "expense" ? entry.amount : 0].map(csvField).join(",") + "\n";
     }
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
+    link.href = objectUrl;
     link.setAttribute("download", filename);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 
     toast.success(
       "Laporan CSV Berhasil Diunduh",

@@ -4,82 +4,59 @@ import { useToast } from "../components/common/ToastContext";
 import { useConfirm } from "../components/common/ConfirmContext";
 import { authHeaders } from "../utils/api";
 
-const AUTH_KEY = "cleanique_auth_user";
+const LEGACY_AUTH_KEY = "cleanique_auth_user";
 const API_BASE = "/api";
-
-function readSavedUser(): User | null {
-  try {
-    const saved = localStorage.getItem(AUTH_KEY);
-    if (!saved) return null;
-    const u = JSON.parse(saved);
-    // Validasi wajib ada id dan role yang benar
-    if (!u || !u.id || !u.email || !["superadmin", "tenant_owner", "staff", "marketing"].includes(u.role)) {
-      localStorage.removeItem(AUTH_KEY);
-      return null;
-    }
-    return u as User;
-  } catch {
-    localStorage.removeItem(AUTH_KEY);
-    return null;
-  }
-}
 
 export function useAuthSession() {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [currentUser, setCurrentUser] = useState<User | null>(() => readSavedUser());
-
-  const [currentUserRole, setCurrentUserRole] = useState<Role>(() => {
-    try {
-      const saved = localStorage.getItem(AUTH_KEY);
-      if (saved) {
-        const u = JSON.parse(saved);
-        if (u && u.role) return u.role;
-      }
-    } catch {}
-    return "tenant_owner";
-  });
-
-  const [tenantId, setTenantId] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem(AUTH_KEY);
-      if (saved) {
-        const u = JSON.parse(saved);
-        if (u && (u.role === "tenant_owner" || u.role === "staff") && u.tenantId) {
-          return u.role === "tenant_owner" ? localStorage.getItem("cleanique_active_branch") || u.tenantId : u.tenantId;
-        }
-        if (u && u.role === "superadmin") {
-          return "all";
-        }
-      }
-    } catch {}
-    return "tenant-01";
-  });
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authInitializing, setAuthInitializing] = useState<boolean>(true);
+  const [currentUserRole, setCurrentUserRole] = useState<Role>("tenant_owner");
+  const [tenantId, setTenantId] = useState<string>("tenant-01");
 
   useEffect(() => {
     localStorage.removeItem("cleanique_token");
+    localStorage.removeItem(LEGACY_AUTH_KEY);
     const controller = new AbortController();
-    fetch("/api/auth/me", { headers: authHeaders(), signal: controller.signal }).then(async response => {
-      if (controller.signal.aborted) return;
-      if (response.status === 401) { setCurrentUser(null); localStorage.removeItem(AUTH_KEY); return; }
-      if (!response.ok) return;
-      const result = await response.json();
-      if (result.success && !controller.signal.aborted) { setCurrentUser(result.user); setCurrentUserRole(result.user.role); localStorage.setItem(AUTH_KEY, JSON.stringify(result.user)); }
-    }).catch(() => {});
+    fetch("/api/auth/me", { headers: authHeaders(), signal: controller.signal })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 401 || !response.ok) {
+          setCurrentUser(null);
+          return;
+        }
+        const result = await response.json();
+        if (result.success && result.user && !controller.signal.aborted) {
+          const u: User = result.user;
+          setCurrentUser(u);
+          setCurrentUserRole(u.role);
+          if ((u.role === "tenant_owner" || u.role === "staff") && u.tenantId) {
+            setTenantId(
+              u.role === "tenant_owner"
+                ? localStorage.getItem("cleanique_active_branch") || u.tenantId
+                : u.tenantId
+            );
+          } else if (u.role === "superadmin") {
+            setTenantId("all");
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setAuthInitializing(false);
+      });
     return () => controller.abort();
   }, []);
 
   const handleLoginSuccess = (user: User) => {
-    try {
-      localStorage.setItem(AUTH_KEY, JSON.stringify(user));
-    } catch (e) {
-      console.error(e);
-    }
+    localStorage.removeItem(LEGACY_AUTH_KEY);
     toast.success("Login Berhasil", `Selamat datang kembali, ${user.name}!`);
     localStorage.removeItem("cleanique_active_branch");
     setCurrentUser(user);
     setCurrentUserRole(user.role);
+    setAuthInitializing(false);
     if ((user.role === "tenant_owner" || user.role === "staff") && user.tenantId) {
       setTenantId(user.tenantId);
     } else if (user.role === "superadmin") {
@@ -111,7 +88,7 @@ export function useAuthSession() {
     }
     // Clear localStorage
     try {
-      localStorage.removeItem(AUTH_KEY);
+      localStorage.removeItem(LEGACY_AUTH_KEY);
       localStorage.removeItem("cleanique_auth_tenant");
       Object.keys(localStorage).forEach((key) => {
         if (key.startsWith("cleanique_")) localStorage.removeItem(key);
@@ -148,7 +125,6 @@ export function useAuthSession() {
       if (res.ok && data.success && data.user) {
         setCurrentUser(data.user);
         setCurrentUserRole(data.user.role);
-        localStorage.setItem(AUTH_KEY, JSON.stringify(data.user));
         return !data.statusInfo?.isInactive;
       }
       return false;
@@ -164,7 +140,6 @@ export function useAuthSession() {
       localStorage.setItem(`user_tutorial_done_${currentUser.id}`, "true");
       const updatedUser: User = { ...currentUser, tutorialCompleted: true };
       setCurrentUser(updatedUser);
-      localStorage.setItem(AUTH_KEY, JSON.stringify(updatedUser));
       await fetch(`${API_BASE}/users/tutorial-complete`, {
         method: "POST",
         headers: authHeaders(),
@@ -176,6 +151,7 @@ export function useAuthSession() {
 
   return {
     currentUser,
+    authInitializing,
     setCurrentUser,
     currentUserRole,
     setCurrentUserRole,

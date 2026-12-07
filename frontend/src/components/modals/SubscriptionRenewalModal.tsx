@@ -22,6 +22,7 @@ import {
 import WhatsAppIcon from "../common/WhatsAppIcon";
 import { ModalWrapper } from "../common/ModalWrapper";
 import { QrisPreviewModal } from "./QrisPreviewModal";
+import { useToast } from "../common/ToastContext";
 import {
   getDirectImageUrl,
   getFallbackDriveThumbnailUrl,
@@ -50,7 +51,7 @@ const DURATIONS = [
   { months: 12, label: "12 periode (30 hari)", badge: "Terbaik" },
 ];
 
-const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL || "http://localhost:3000";
+const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL || "";
 
 function formatRp(amount: number): string {
   return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(amount);
@@ -62,6 +63,7 @@ export const SubscriptionRenewalModal: React.FC<SubscriptionRenewalModalProps> =
   tenantId,
   onSuccess,
 }) => {
+  const toast = useToast();
   const [step, setStep] = useState<"select" | "invoice">("select");
   const [requestKey] = useState(() => crypto.randomUUID());
   const [selectedMonths, setSelectedMonths] = useState(1);
@@ -181,16 +183,19 @@ export const SubscriptionRenewalModal: React.FC<SubscriptionRenewalModalProps> =
         setPaymentDest(data.data.paymentDestination);
         setStep("invoice");
       } else {
-        alert(data.message || "Gagal membuat invoice");
+        toast.error("Gagal Membuat Invoice", data.message || "Gagal membuat invoice.");
       }
     } catch {
-      alert("Terjadi kesalahan. Coba lagi.");
+      toast.error("Kesalahan Jaringan", "Terjadi kesalahan. Coba lagi.");
     }
     setSubmitting(false);
   };
 
   const handleUploadProof = async () => {
-    if (!proofUrl.trim()) { alert("Masukkan URL/link bukti transfer"); return; }
+    if (!proofUrl.trim()) {
+      toast.warning("Bukti Belum Diisi", "Masukkan URL atau lampiran bukti transfer.");
+      return;
+    }
     setUploadingProof(true);
     try {
       const res = await fetch(`${API_BASE}/api/subscription/invoices/${invoice.id}/proof`, {
@@ -203,10 +208,10 @@ export const SubscriptionRenewalModal: React.FC<SubscriptionRenewalModalProps> =
         setProofSubmitted(true);
         onSuccess?.();
       } else {
-        alert(data.message || "Gagal mengirim bukti");
+        toast.error("Gagal Mengirim Bukti", data.message || "Gagal mengirim bukti pembayaran.");
       }
     } catch {
-      alert("Terjadi kesalahan. Coba lagi.");
+      toast.error("Kesalahan Jaringan", "Terjadi kesalahan. Coba lagi.");
     }
     setUploadingProof(false);
   };

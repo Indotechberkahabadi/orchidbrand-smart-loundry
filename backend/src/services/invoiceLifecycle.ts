@@ -71,11 +71,11 @@ export async function cancelSubscriptionInvoice(invoiceId: string, actorId: stri
     const [invoice] = await tx.select().from(subscriptionInvoices).where(eq(subscriptionInvoices.id, invoiceId)).for("update");
     if (invoice.status === "cancelled") return invoice;
     if (!(["unpaid", "rejected", "pending_verification"].includes(invoice.status) || (isAdmin && ["review_required", "expired"].includes(invoice.status)))) throw new Error("Invoice ini tidak dapat dibatalkan.");
-    const [attempt] = await tx.select().from(paymentAttempts).where(and(eq(paymentAttempts.invoiceId, invoice.id), inArray(paymentAttempts.status, ["creating", "pending", "paid"])));
-    if (attempt) throw new Error("Pembayaran gateway belum selesai atau sudah diterima. Rekonsiliasi dahulu; pembatalan lokal tidak membatalkan transaksi penyedia.");
-    const receipts = await tx.select().from(manualPaymentReceipts).where(eq(manualPaymentReceipts.invoiceId, invoice.id));
-    const refunds = await tx.select().from(paymentAdjustments).where(eq(paymentAdjustments.invoiceId, invoice.id));
-    if (receipts.reduce((sum, receipt) => sum + receipt.amount, 0) > refunds.reduce((sum, refund) => sum + refund.amount, 0)) throw new Error("Ada dana yang sudah diterima. Selesaikan review atau catat refund yang sudah dilakukan sebelum membatalkan.");
+    const [openAttempt] = await tx.select().from(paymentAttempts).where(and(eq(paymentAttempts.invoiceId, invoice.id), inArray(paymentAttempts.status, ["creating", "pending"])));
+    if (openAttempt) throw new Error("Pembayaran gateway belum selesai. Rekonsiliasi dahulu; pembatalan lokal tidak membatalkan transaksi penyedia.");
+    const funds = await invoiceFunds(tx, invoice);
+    if (funds.net > 0) throw new Error("Ada dana yang sudah diterima. Selesaikan review atau catat refund yang sudah dilakukan sebelum membatalkan.");
+    if (!isAdmin && funds.received > 0) throw new Error("Tagihan dengan riwayat pembayaran gateway hanya dapat ditutup oleh admin.");
     if (invoice.qrisIssuedAt && !acknowledgeSavedQris) throw new Error("Konfirmasi bahwa QRIS yang sudah disimpan mungkin masih dapat dibayar di bank.");
     const [updated] = await tx.update(subscriptionInvoices).set({ status: "cancelled", invalidatedAt: new Date().toISOString(), invalidationReason: isAdmin ? "cancelled_by_admin" : "cancelled_by_user" }).where(eq(subscriptionInvoices.id, invoice.id)).returning();
     await invoiceEvent(tx, invoice.id, "cancelled", actorId, { reason: reason.trim(), savedQrisMayRemainPayable: !!invoice.qrisIssuedAt, hadUploadedProof: !!(invoice.paymentProofUrl || invoice.paymentProofUploadedAt) }, `cancelled:${invoice.id}`);

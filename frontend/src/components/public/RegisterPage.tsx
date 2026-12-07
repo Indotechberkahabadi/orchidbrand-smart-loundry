@@ -31,9 +31,11 @@ type FormState = {
 
 type Plan = {
   pricePerMonth?: number;
-  trialDays?: number;
   name?: string;
   code?: string;
+  promotionAmount?: number | null;
+  promotionStartsAt?: string | null;
+  promotionEndsAt?: string | null;
 };
 
 type ReferralValidation = {
@@ -58,6 +60,7 @@ export const RegisterPage: React.FC = () => {
   });
 
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [trialDays, setTrialDays] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -140,6 +143,7 @@ export const RegisterPage: React.FC = () => {
       .get<{ success: boolean; data?: Plan[] }>("/api/plans/public")
       .then((res) => {
         const item =
+          res.data?.find((entry: any) => entry.code === "pro") ||
           res.data?.find((entry: any) => entry.code === "standard" || entry.code === "basic") ||
           res.data?.[0];
         if (item) setPlan(item);
@@ -148,7 +152,6 @@ export const RegisterPage: React.FC = () => {
         setPlan({
           name: "Standard",
           pricePerMonth: 60000,
-          trialDays: 7,
         });
       });
 
@@ -159,6 +162,26 @@ export const RegisterPage: React.FC = () => {
       setForm((current) => ({ ...current, referralCode: cleanRef }));
       validateReferralCode(cleanRef);
     }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .get<{ success: boolean; data?: { defaultTrialDays?: number } }>(
+        "/api/platform-settings/public",
+        { signal: controller.signal },
+      )
+      .then(({ success, data }) => {
+        const days = data?.defaultTrialDays;
+        if (success && !controller.signal.aborted && typeof days === "number" &&
+            Number.isInteger(days) && days > 0 && days <= 90) {
+          setTrialDays(days);
+        }
+      })
+      .catch(() => {
+        // Pendaftaran tetap bisa dibuka tanpa menampilkan durasi yang belum terkonfirmasi.
+      });
+    return () => controller.abort();
   }, []);
 
   const update = (field: keyof FormState, value: string) => {
@@ -181,6 +204,9 @@ export const RegisterPage: React.FC = () => {
         success: boolean;
         valid?: boolean;
         message?: string;
+        code?: string;
+        discountType?: "percent" | "fixed";
+        discountValue?: number;
         data?: {
           code: string;
           discountType: "percent" | "fixed";
@@ -189,12 +215,14 @@ export const RegisterPage: React.FC = () => {
       }>(`/api/signup/check-referral?code=${encodeURIComponent(code)}`);
 
       if (result.success && result.valid !== false) {
+        const discountType = result.discountType ?? result.data?.discountType ?? "percent";
+        const discountValue = Number(result.discountValue ?? result.data?.discountValue ?? 0);
         setRefValidation({
           loading: false,
           valid: true,
-          codeName: result.data?.code || code,
-          discountType: result.data?.discountType || "percent",
-          discountValue: result.data?.discountValue ?? 10,
+          codeName: result.code || result.data?.code || code,
+          discountType,
+          discountValue,
         });
       } else {
         setRefValidation({
@@ -219,8 +247,8 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
-    if (form.password.length < 8) {
-      setError("Kata sandi minimal 8 karakter demi keamanan akun Anda.");
+    if (form.password.length < 10) {
+      setError("Kata sandi minimal 10 karakter demi keamanan akun Anda.");
       return;
     }
 
@@ -246,8 +274,21 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
-  const trialDays = plan?.trialDays || 7;
   const basePrice = plan?.pricePerMonth || 60000;
+  const promoStarts = plan?.promotionStartsAt ? Date.parse(plan.promotionStartsAt) : NaN;
+  const promoEnds = plan?.promotionEndsAt ? Date.parse(plan.promotionEndsAt) : NaN;
+  const nowMs = Date.now();
+  const isPromoActive =
+    Number(plan?.promotionAmount || 0) > 0 &&
+    Number.isFinite(promoStarts) &&
+    Number.isFinite(promoEnds) &&
+    promoStarts < promoEnds &&
+    nowMs >= promoStarts &&
+    nowMs < promoEnds;
+  const activePromotionAmount = isPromoActive
+    ? Math.min(basePrice, Math.round(Number(plan?.promotionAmount || 0)))
+    : 0;
+  const effectiveBasePrice = Math.max(0, basePrice - activePromotionAmount);
 
   return (
     <main
@@ -285,7 +326,7 @@ export const RegisterPage: React.FC = () => {
           </h1>
 
           <p className="text-[11px] xl:text-xs leading-relaxed text-slate-600 max-w-md gsap-reg-hero">
-            Daftarkan outlet Anda dalam 2 menit. Nikmati kasir modern, notifikasi WhatsApp, dan laporan keuangan terpadu.
+            Buat akun untuk mencatat pesanan, mengirim nota WhatsApp, dan memantau arus kas.
           </p>
 
           {/* Benefits List */}
@@ -294,42 +335,26 @@ export const RegisterPage: React.FC = () => {
               <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700 shadow-2xs">
                 <Check className="h-3 w-3 stroke-[2.5]" />
               </div>
-              <span className="font-medium">Setup instan & database outlet terisolasi aman</span>
+              <span className="font-medium">Kasir kiloan dan satuan</span>
             </div>
             <div className="gsap-reg-benefit flex items-center gap-2.5 text-xs text-slate-700">
               <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700 shadow-2xs">
                 <Check className="h-3 w-3 stroke-[2.5]" />
               </div>
-              <span className="font-medium">Gratis {trialDays} hari pertama, tanpa perlu kartu kredit</span>
+              <span className="font-medium">{trialDays !== null ? `Gratis ${trialDays} hari, tanpa kartu kredit` : "Tanpa kartu kredit"}</span>
             </div>
             <div className="gsap-reg-benefit flex items-center gap-2.5 text-xs text-slate-700">
               <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700 shadow-2xs">
                 <Check className="h-3 w-3 stroke-[2.5]" />
               </div>
-              <span className="font-medium">Notifikasi WhatsApp langsung ke pelanggan</span>
+              <span className="font-medium">Nota dan notifikasi WhatsApp pelanggan</span>
             </div>
             <div className="gsap-reg-benefit flex items-center gap-2.5 text-xs text-slate-700">
               <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700 shadow-2xs">
                 <Check className="h-3 w-3 stroke-[2.5]" />
               </div>
-              <span className="font-medium">Asisten AI bisnis untuk analisa omzet & keuangan</span>
+              <span className="font-medium">Asisten AI Cleanique</span>
             </div>
-          </div>
-
-          {/* Trial Guarantee Highlight Card */}
-          <div className="rounded-2xl border border-blue-200/90 bg-white/90 p-3 xl:p-3.5 shadow-xs backdrop-blur-sm gsap-reg-hero">
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-                Garansi Trial {trialDays} Hari Penuh
-              </span>
-              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[9.5px] font-bold text-blue-800 border border-blue-200">
-                100% Fitur Terbuka
-              </span>
-            </div>
-            <p className="text-[10.5px] xl:text-[11px] text-slate-600 leading-snug">
-              Coba seluruh fitur kasir POS, notifikasi WhatsApp, dan laporan omzet harian tanpa biaya pendaftaran.
-            </p>
           </div>
 
           {/* Quick Trigger to Welcoming Screen */}
@@ -516,12 +541,12 @@ export const RegisterPage: React.FC = () => {
                     <input
                       type={showPassword ? "text" : "password"}
                       required
-                      minLength={8}
+                      minLength={10}
                       autoComplete="new-password"
                       disabled={loading}
                       value={form.password}
                       onChange={(e) => update("password", e.target.value)}
-                      placeholder="Minimal 8 karakter"
+                      placeholder="Minimal 10 karakter"
                       className="w-full h-10 sm:h-11 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 pr-10 text-sm text-slate-900 placeholder-slate-400 transition-all duration-150 focus:border-blue-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/10 disabled:opacity-60"
                     />
                     <button
@@ -585,11 +610,11 @@ export const RegisterPage: React.FC = () => {
             <div className="flex items-center justify-between rounded-2xl bg-blue-50/80 border border-blue-200/80 px-4 py-2.5 text-xs shadow-2xs">
               <div className="leading-tight">
                 <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                  <span>Trial {trialDays} Hari:</span>
+                  <span>{trialDays !== null ? `Uji coba ${trialDays} hari` : "Uji coba"}</span>
                   <span className="text-blue-700 font-extrabold text-sm">Rp 0 (Gratis)</span>
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Setelah trial: Rp {basePrice.toLocaleString("id-ID")}/bulan • Tanpa kartu kredit
+                  Setelah uji coba Rp {effectiveBasePrice.toLocaleString("id-ID")}/30 hari
                 </div>
               </div>
               <button
@@ -737,6 +762,7 @@ export const RegisterPage: React.FC = () => {
                     {/* Komponen Ringkasan Harga Lengkap */}
                     <RegisterPriceSummary
                       basePrice={basePrice}
+                      promotionAmount={activePromotionAmount}
                       discountType={refValidation.valid ? refValidation.discountType : undefined}
                       discountValue={refValidation.valid ? refValidation.discountValue : 0}
                       trialDays={trialDays}

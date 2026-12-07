@@ -1,5 +1,6 @@
-import React, { useState } from "react";
-import { Order, Expense, Tenant, Customer, Role } from "../../types";
+import React, { useState, useEffect } from "react";
+import { Order, Expense, Tenant, Customer, Role, BusinessHealthAnalysis } from "../../types";
+import { api } from "../../utils/api";
 import { useReportData } from "./reports/useReportData";
 import { OfficialReportDocument } from "./reports/OfficialReportDocument";
 import { ReportFilters } from "./reports/ReportFilters";
@@ -76,7 +77,28 @@ const TenantStoreReport: React.FC<ReportsTabProps> = ({
     currentUserRole,
   });
 
-  const businessHealth = React.useMemo(() => {
+  const [serverHealth, setServerHealth] = useState<BusinessHealthAnalysis | null>(null);
+  useEffect(() => {
+    if (activeSubTab !== "health") return;
+    const controller = new AbortController();
+    const params = new URLSearchParams();
+    if (selectedTenantId) params.set("tenantId", selectedTenantId);
+    if (startDate) params.set("startDate", startDate);
+    if (endDate) params.set("endDate", endDate);
+    api.get<{ success: boolean; data?: BusinessHealthAnalysis }>(
+      `/api/reports/business-health?${params.toString()}`,
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted && res.success && res.data) {
+          setServerHealth(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [activeSubTab, selectedTenantId, startDate, endDate, orders.length, expenses.length]);
+
+  const fallbackHealth = React.useMemo(() => {
     let customRatios = null;
     if (activeTenant?.customSopRatios) {
       try {
@@ -86,8 +108,13 @@ const TenantStoreReport: React.FC<ReportsTabProps> = ({
             : activeTenant.customSopRatios;
       } catch {}
     }
-    return computeFrontendBusinessHealth(filteredOrders, filteredExpenses, customRatios);
-  }, [filteredOrders, filteredExpenses, activeTenant]);
+    const settledOrderCash = cashMovements
+      .filter((entry) => entry.orderId)
+      .reduce((sum, entry) => sum + (entry.type === "income" ? entry.amount : -entry.amount), 0);
+    return computeFrontendBusinessHealth(filteredOrders, filteredExpenses, customRatios, settledOrderCash);
+  }, [filteredOrders, filteredExpenses, cashMovements, activeTenant]);
+
+  const businessHealth = serverHealth || fallbackHealth;
 
   return (
     <div>

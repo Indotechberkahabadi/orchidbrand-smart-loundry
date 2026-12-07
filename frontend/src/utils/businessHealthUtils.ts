@@ -1,4 +1,5 @@
 import { Order, Expense, BusinessHealthAnalysis, MaterialAuditItem, RentTrackingInfo, SopRatios } from "../types";
+import { businessDateKey } from "./businessDate";
 
 export const DEFAULT_SOP_RATIOS: SopRatios = {
   detergentMlPerKg: 25,
@@ -23,18 +24,34 @@ export const DEFAULT_EXPENSE_CATEGORIES = [
 ];
 
 export function isWashService(serviceType: string, unit: string): boolean {
-  if (unit.toLowerCase() !== "kg") return false;
+  if ((unit || "").toLowerCase() !== "kg") return false;
   const lower = (serviceType || "").toLowerCase();
-  if (lower.includes("setrika saja") || lower.includes("dry clean")) {
+  if (lower.includes("dry clean") || lower.includes("setrika saja") || lower.includes("setrika uap")) {
+    return false;
+  }
+  if (lower.includes("setrika") && !lower.includes("cuci") && !lower.includes("komplit") && !lower.includes("laundry")) {
     return false;
   }
   return true;
 }
 
+export function extractOrderWashKg(order: Order): number {
+  if (Array.isArray(order.items) && order.items.length > 0) {
+    return order.items.reduce((sum, item) => {
+      const itemService = String(item?.serviceType || order.serviceType || "");
+      const itemUnit = String(item?.unit || "");
+      const qty = Number(item?.weightOrQty) || 0;
+      return isWashService(itemService, itemUnit) ? sum + qty : sum;
+    }, 0);
+  }
+  return isWashService(order.serviceType, order.unit) ? Number(order.weightOrQty) || 0 : 0;
+}
+
 export function computeFrontendBusinessHealth(
   orders: Order[],
   expenses: Expense[],
-  customRatios?: Partial<SopRatios> | null
+  customRatios?: Partial<SopRatios> | null,
+  settledOrderRevenue?: number
 ): BusinessHealthAnalysis {
   const ratios: SopRatios = {
     ...DEFAULT_SOP_RATIOS,
@@ -43,15 +60,20 @@ export function computeFrontendBusinessHealth(
 
   const validOrders = orders.filter((o) => o.status !== "cancelled");
 
-  // 1. Total Kg Cucian Kiloan (Cuci)
-  const totalWashKg = validOrders
-    .filter((o) => isWashService(o.serviceType, o.unit))
-    .reduce((sum, o) => sum + (Number(o.weightOrQty) || 0), 0);
+  // 1. Total Kg Cucian Kiloan (Cuci) dari item pesanan
+  const totalWashKg = validOrders.reduce((sum, o) => sum + extractOrderWashKg(o), 0);
 
-  // 2. Omset & Piutang
-  const paidRevenue = validOrders
-    .filter((o) => o.paymentStatus === "paid")
-    .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+  // 2. Uang Masuk & Piutang
+  const manualIncome = expenses
+    .filter((e) => e.type === "income")
+    .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  const orderPaidRevenue =
+    settledOrderRevenue !== undefined
+      ? settledOrderRevenue
+      : validOrders
+          .filter((o) => o.paymentStatus === "paid")
+          .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+  const paidRevenue = orderPaidRevenue + manualIncome;
 
   const unpaidRevenue = validOrders
     .filter((o) => o.paymentStatus === "unpaid")
@@ -133,11 +155,14 @@ export function computeFrontendBusinessHealth(
     buildAuditItem("plastic", "Plastik Packing", "Kg Cucian", totalWashKg, estPlasticCost, actualPlastic),
   ];
 
-  // 5. Sewa Ruko Tracking
-  const rentExpenses = validExpenses.filter((e) => {
-    const cat = (e.category || "").toLowerCase();
-    return cat.includes("sewa") || (e.rentDurationMonths && e.rentDurationMonths > 1);
-  });
+  // 5. Sewa Ruko Tracking (tidak termasuk Langganan Aplikasi)
+  const rentExpenses = validExpenses
+    .filter((e) => {
+      const cat = (e.category || "").toLowerCase();
+      if (cat.includes("langganan")) return false;
+      return cat.includes("sewa") || (e.rentDurationMonths && e.rentDurationMonths > 1);
+    })
+    .sort((a, b) => (b.rentStartDate || b.expenseDate || "").localeCompare(a.rentStartDate || a.expenseDate || ""));
 
   let rentInfo: RentTrackingInfo = {
     hasRent: false,
@@ -155,7 +180,7 @@ export function computeFrontendBusinessHealth(
     const totalPaid = latestRent.amount;
     const duration = latestRent.rentDurationMonths || 12;
     const monthlyAmort = totalPaid / duration;
-    const startDateStr = latestRent.rentStartDate || latestRent.expenseDate || new Date().toISOString().slice(0, 10);
+    const startDateStr = latestRent.rentStartDate || latestRent.expenseDate || businessDateKey(new Date());
 
     const startObj = new Date(startDateStr);
     const endObj = new Date(startObj);

@@ -142,17 +142,7 @@ export function useMarketing() {
     return res;
   };
 
-  const syncBalances = async (): Promise<{ success: boolean; message?: string }> => {
-    const res = await fetchApi("/api/marketing/sync-balances", {
-      method: "POST",
-    });
-    if (res.success) {
-      await fetchProfiles();
-      await fetchCommissions();
-      await fetchWithdrawals();
-    }
-    return res;
-  };
+  // syncBalances removed: commission ledger updates deterministically per invoice settlement/refund.
 
   const createProfile = async (payload: {
     name: string;
@@ -243,7 +233,6 @@ export function useMarketing() {
     fetchWithdrawals,
     requestWithdrawal,
     updateWithdrawalStatus,
-    syncBalances,
     createProfile,
     updateProfile,
     updateCommissionStatus,

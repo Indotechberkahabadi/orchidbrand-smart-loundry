@@ -39,8 +39,38 @@ describe("aiDocking edge-snapping & floating panel geometry", () => {
       const dock = snapToNearestEdge(0, 400, vw, vh, size, insets);
       expect(dock.edge).toBe("left");
       expect(getMascotCoords(dock, vw, vh, size, insets).x).toBe(sidebarWidth + 8);
-      expect(getFloatingPanelRect(dock, vw, vh, true, size, insets).left).toBe(sidebarWidth + 24);
+      expect(getFloatingPanelRect(dock, vw, vh, false, size, insets).left).toBe(sidebarWidth + 24);
+      expect(getFloatingPanelRect(dock, vw, vh, true, size, insets)).toEqual({
+        left: 0,
+        top: 0,
+        width: vw,
+        height: vh,
+        transformOrigin: "center",
+      });
     }
+  });
+
+  it("fills the entire viewport when expanded regardless of the docked edge", () => {
+    const insets = getDockInsets(256);
+    for (const edge of ["top", "right", "bottom", "left"] as const) {
+      expect(getFloatingPanelRect({ edge, ratio: 0.8 }, vw, vh, true, size, insets)).toEqual({
+        left: 0,
+        top: 0,
+        width: vw,
+        height: vh,
+        transformOrigin: "center",
+      });
+    }
+  });
+
+  it("fills the visible mobile viewport when expanded on a short screen", () => {
+    expect(getFloatingPanelRect(DEFAULT_DOCK_POSITION, 390, 320, true, size)).toEqual({
+      left: 0,
+      top: 0,
+      width: 390,
+      height: 320,
+      transformOrigin: "center",
+    });
   });
 
   it("expires custom placements after one minute and keeps the default in place", () => {
@@ -70,20 +100,29 @@ describe("aiDocking edge-snapping & floating panel geometry", () => {
       expect(desktopRect.left + desktopRect.width).toBeLessThanOrEqual(1280 - 16);
       expect(desktopRect.top + desktopRect.height).toBeLessThanOrEqual(800 - 16);
 
-      const mobileRect = getFloatingPanelRect({ edge, ratio: 0.5 }, 390, 844, true, size);
+      const mobileRect = getFloatingPanelRect({ edge, ratio: 0.5 }, 390, 844, false, size);
       expect(mobileRect.left).toBeGreaterThanOrEqual(12);
       expect(mobileRect.left + mobileRect.width).toBeLessThanOrEqual(390 - 12);
       expect(mobileRect.top + mobileRect.height).toBeLessThanOrEqual(844 - 12);
+
+      const expandedMobileRect = getFloatingPanelRect({ edge, ratio: 0.5 }, 390, 844, true, size);
+      expect(expandedMobileRect).toEqual({
+        left: 0,
+        top: 0,
+        width: 390,
+        height: 844,
+        transformOrigin: "center",
+      });
     }
   });
 
-  it("uses the viewport gutter even when the panel overlaps the mascot", () => {
+  it("uses the expected edge margin when the panel overlaps the mascot", () => {
     for (const [width, height, margin] of [[1280, 800, 16], [390, 844, 12]]) {
       const dock = { edge: "right", ratio: 0.78 } as const;
       const mascot = getMascotCoords(dock, width, height, size);
       for (const expanded of [false, true]) {
         const panel = getFloatingPanelRect(dock, width, height, expanded, size);
-        expect(width - (panel.left + panel.width)).toBe(margin);
+        expect(width - (panel.left + panel.width)).toBe(expanded ? 0 : margin);
         expect(panel.left + panel.width).toBeGreaterThan(mascot.x);
         expect(panel.top).toBeLessThan(mascot.y + size);
         expect(panel.top + panel.height).toBeGreaterThan(mascot.y);

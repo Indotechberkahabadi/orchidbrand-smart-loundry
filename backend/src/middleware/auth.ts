@@ -104,32 +104,46 @@ export async function authMiddleware(c: Context, next: Next) {
     }
     let tenantId = user.tenantId;
     const selected = c.req.header("X-Tenant-Id");
-    if (user.role === "tenant_owner" && !selected) {
-      const branches = await db.select().from(tenants).where(eq(tenants.userId,user.id)).orderBy(tenants.createdAt,tenants.id);
-      const available = branches.filter(branch=>branch.status === "active" && !branch.archivedAt && !branch.suspendedAt);
-      tenantId = available.find(branch=>branch.id === user.tenantId)?.id || available[0]?.id || branches.find(branch=>branch.id === user.tenantId)?.id || branches[0]?.id || null;
-    }
-    if (selected && selected !== tenantId && user.role !== "superadmin") {
-      if (user.role !== "tenant_owner") return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
-      tenantId = selected;
-    }
     const billingPath = user.role === "tenant_owner" && (
       authPath || (c.req.method === "GET" && c.req.path === "/api/my-branches") || /^\/api\/subscription(?:\/|$)/.test(c.req.path) ||
       /^\/api\/payments\/midtrans\/invoices\//.test(c.req.path) || c.req.path === "/api/upload" ||
       /^\/uploads\/(payments|general)\//.test(c.req.path)
     );
-    if (["tenant_owner", "staff"].includes(user.role)) {
+    if (user.role === "tenant_owner") {
+      const ownedBranches = await db.select().from(tenants).where(eq(tenants.userId, user.id)).orderBy(tenants.createdAt, tenants.id);
+      let branch: typeof ownedBranches[number] | undefined;
+      if (selected) {
+        branch = ownedBranches.find(b => b.id === selected);
+        if (!branch) return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
+        tenantId = branch.id;
+      } else {
+        const available = ownedBranches.filter(b => b.status === "active" && !b.archivedAt && !b.suspendedAt);
+        branch = available.find(b => b.id === user.tenantId) || available[0] || ownedBranches.find(b => b.id === user.tenantId) || ownedBranches[0];
+        tenantId = branch?.id ?? null;
+      }
+      if (!branch) return c.json({ success: false, message: "Cabang tidak ditemukan" }, 403);
+      if ((branch.archivedAt || branch.suspendedAt || branch.status !== "active") && !billingPath && !authPath) {
+        return c.json({ success: false, code: "ACCOUNT_SUSPENDED", message: "Cabang diblokir/diarsipkan" }, 403);
+      }
+      const until = user.subscriptionUntil || branch.subscriptionUntil;
+      if ((!until || !/^\d{4}-\d{2}-\d{2}$/.test(until) || until < today()) && !billingPath && !authPath) {
+        return c.json({ success: false, code: "SUBSCRIPTION_EXPIRED", message: "Langganan berakhir. Owner dapat melakukan perpanjangan." }, 403);
+      }
+    } else if (user.role === "staff") {
+      if (selected && selected !== tenantId) return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
       if (!tenantId) return c.json({ success: false, message: "Cabang tidak ditemukan" }, 403);
       const [branch] = await db.select().from(tenants).where(eq(tenants.id, tenantId));
-      if (!branch || (user.role === "tenant_owner" && branch.userId !== user.id)) return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
+      if (!branch) return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
       const [owner] = await db.select().from(users).where(eq(users.id, branch.userId));
       if (!owner || owner.archivedAt || owner.suspendedAt || owner.status !== "active") {
         if (!authPath) return c.json({ success: false, code: "ACCOUNT_SUSPENDED", message: "Cabang atau Owner diblokir/diarsipkan" }, 403);
       }
-      if ((branch.archivedAt || branch.suspendedAt || branch.status !== "active") && !billingPath && !authPath) return c.json({ success: false, code: "ACCOUNT_SUSPENDED", message: "Cabang diblokir/diarsipkan" }, 403);
-      if (user.role === "staff" && owner?.tier !== "premium" && !authPath) return c.json({ success: false, message: "Staf membutuhkan Premium" }, 403);
+      if ((branch.archivedAt || branch.suspendedAt || branch.status !== "active") && !authPath) {
+        return c.json({ success: false, code: "ACCOUNT_SUSPENDED", message: "Cabang diblokir/diarsipkan" }, 403);
+      }
+      if (owner?.tier !== "premium" && !authPath) return c.json({ success: false, message: "Staf membutuhkan Premium" }, 403);
       const until = owner?.subscriptionUntil || branch.subscriptionUntil;
-      if ((!until || !/^\d{4}-\d{2}-\d{2}$/.test(until) || until < today()) && !billingPath && !authPath) {
+      if ((!until || !/^\d{4}-\d{2}-\d{2}$/.test(until) || until < today()) && !authPath) {
         return c.json({ success: false, code: "SUBSCRIPTION_EXPIRED", message: "Langganan berakhir. Owner dapat melakukan perpanjangan." }, 403);
       }
     }

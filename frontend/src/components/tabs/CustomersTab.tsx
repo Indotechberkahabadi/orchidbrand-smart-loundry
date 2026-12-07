@@ -6,29 +6,23 @@ import {
   Phone,
   MapPin,
   ShoppingBag,
-  TrendingUp,
   User,
   Pencil,
   Trash2,
   Store,
   Users,
-  Award,
   Crown,
-  Star,
   Eye,
-  Clock,
-  CheckCircle,
   X,
-  ExternalLink,
-  MessageCircle,
   ChevronLeft,
   ChevronRight,
-  Flame,
 } from "lucide-react";
 import WhatsAppIcon from "../common/WhatsAppIcon";
 import { ModalWrapper } from "../common/ModalWrapper";
 import { Customer, Order, Role, Tenant } from "../../types";
-import { ShadcnDataTable, ColumnDef, filterByDatePreset } from "../common/ShadcnDataTable";
+import { DataTable, DataTableColumn, ActiveFilterChip } from "../common/DataTable";
+import { CompactMetricStrip, PageToolbar } from "../common/PageToolbar";
+import { filterByDatePreset } from "../common/ShadcnDataTable";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
 import { CUSTOMER_MONTHS, CustomerFilterPanel, defaultCustomerFilters } from "./CustomerFilterPanel";
 import type { CustomerSegment } from "./CustomerFilterPanel";
@@ -332,10 +326,14 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
   );
 
   // --- DEFINISI KOLOM TABEL DATA ---
-  const columns: ColumnDef<CustomerWithStats>[] = [
+  const columns = useMemo<DataTableColumn<CustomerWithStats>[]>(() => [
     {
       id: "customer",
       header: "Pelanggan",
+      pin: "left",
+      enableHiding: false,
+      accessorFn: (cust) => cust.name,
+      exportValue: (cust) => cust.name,
       cell: (cust) => {
         return (
           <div className="flex items-center gap-3">
@@ -401,6 +399,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
     {
       id: "contact",
       header: "Kontak & WhatsApp",
+      accessorFn: (cust) => cust.phone,
       cell: (cust) => {
         const cleanPhone = cust.phone.replace(/[^0-9]/g, "").replace(/^0/, "62");
         const defaultWaMsg = encodeURIComponent(
@@ -430,6 +429,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
           {
             id: "outlet",
             header: "Cabang",
+            accessorFn: (cust: CustomerWithStats) => cust.outletName || "Pusat",
             cell: (cust: CustomerWithStats) => (
               <span className="inline-flex items-center gap-1 text-[11px] font-medium bg-blue-50 text-blue-900 border border-blue-200/80 px-2 py-0.5 rounded-md whitespace-nowrap">
                 <Store className="w-3 h-3 text-blue-700 shrink-0" />
@@ -437,11 +437,13 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
               </span>
             ),
           },
-        ] as ColumnDef<CustomerWithStats>[])
+        ] as DataTableColumn<CustomerWithStats>[])
       : []),
     {
       id: "ordersInPeriod",
       header: period === "all" ? "Order (Total)" : "Order (Periode)",
+      accessorFn: (cust) => cust.ordersInPeriod,
+      filter: { kind: "number" },
       cell: (cust) => {
         return (
           <div className="whitespace-nowrap">
@@ -466,6 +468,8 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
     ...(canSeeCustomerTotals ? [{
       id: "spentInPeriod",
       header: "Total Belanja",
+      accessorFn: (cust) => cust.spentInPeriod,
+      filter: { kind: "number" },
       cell: (cust) => {
         return (
           <div className="whitespace-nowrap">
@@ -478,10 +482,11 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
           </div>
         );
       },
-    } as ColumnDef<CustomerWithStats>] : []),
+    } as DataTableColumn<CustomerWithStats>] : []),
     {
       id: "lastOrder",
       header: "Kunjungan Terakhir",
+      accessorFn: (cust) => (cust.lastOrderDate ? businessDateKey(cust.lastOrderDate) : ""),
       cell: (cust) => {
         if (!cust.lastOrderDate || cust.daysSinceLastOrder === null) {
           return <span className="text-[11px] text-zinc-400 italic">Belum ada order</span>;
@@ -522,6 +527,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
     {
       id: "address",
       header: "Alamat & Catatan",
+      accessorFn: (cust) => cust.address || "",
       cell: (cust) => (
         <div className="max-w-[200px] truncate text-xs">
           <div className="text-zinc-700 truncate" title={cust.address || "-"}>
@@ -542,6 +548,11 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
       id: "actions",
       header: "Aksi",
       align: "right",
+      pin: "right",
+      enableHiding: false,
+      enableSorting: false,
+      excludeFromExport: true,
+      accessorFn: (cust) => cust.id,
       cell: (cust) => (
         <div
           className="flex items-center justify-end gap-1.5"
@@ -590,129 +601,144 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
         </div>
       ),
     },
-  ];
+  ], [showTenantFilters, period, canSeeCustomerTotals, isSuperAdmin, onSelectCustomerForOrder, onEditCustomer, onDeleteCustomer]);
+
+  const defaults = useMemo(() => defaultCustomerFilters(), []);
+  const customerFilterChips = useMemo<ActiveFilterChip[]>(() => {
+    const chips: ActiveFilterChip[] = [];
+    if (
+      filters.period !== defaults.period ||
+      (filters.period === "custom_months" && (filters.months.length > 0 || filters.year !== defaults.year))
+    ) {
+      chips.push({
+        id: "cust-period",
+        label: `Periode · ${activePeriodLabel}`,
+        onRemove: () =>
+          setFilters((prev) => ({
+            ...prev,
+            period: defaults.period,
+            months: [],
+            year: defaults.year,
+          })),
+      });
+    }
+    const segmentLabels: Record<CustomerSegment, string> = {
+      active_period: "Aktif periode ini",
+      new_customer: "Pelanggan baru",
+      passive: "Perlu follow-up",
+      top_order: "Teraktif",
+      top_spender: "Belanja terbanyak",
+    };
+    filters.segments.forEach((seg) => {
+      chips.push({
+        id: `cust-seg-${seg}`,
+        label: `Segmen · ${segmentLabels[seg] || seg}`,
+        onRemove: () =>
+          setFilters((prev) => ({
+            ...prev,
+            segments: prev.segments.filter((s) => s !== seg),
+          })),
+      });
+    });
+    if (showTenantFilters) {
+      filters.tenantIds.forEach((tid) => {
+        const outletName = tenants.find((t) => t.id === tid)?.outletName || tid;
+        chips.push({
+          id: `cust-tenant-${tid}`,
+          label: `Cabang · ${outletName}`,
+          onRemove: () =>
+            setFilters((prev) => ({
+              ...prev,
+              tenantIds: prev.tenantIds.filter((id) => id !== tid),
+            })),
+        });
+      });
+    }
+    return chips;
+  }, [filters, defaults, activePeriodLabel, showTenantFilters, tenants]);
+
+  const activePct =
+    metrics.totalCount > 0 ? Math.round((metrics.activeCount / metrics.totalCount) * 100) : 0;
 
   return (
-    <div className="space-y-4">
-      {/* ========================================================================= */}
-      {/* 1. HEADER SECTION & ACTIONS                                               */}
-      {/* ========================================================================= */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-bold text-zinc-900 tracking-tight">
-              Data & Analisis Pelanggan
-            </h2>
-            <span className="text-[11px] font-semibold bg-blue-50 text-blue-900 border border-blue-200 px-2 py-0.5 rounded-full">
-              Periode: {activePeriodLabel}
-            </span>
-          </div>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            Database loyalitas, tracking pelanggan teraktif, dan riwayat pesanan laundry.
-          </p>
-        </div>
+    <div className="space-y-3.5">
+      <PageToolbar
+        title="Pelanggan"
+        badge={
+          <span className="inline-flex items-center rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-semibold text-blue-900">
+            Periode: {activePeriodLabel}
+          </span>
+        }
+        actions={
+          <button
+            type="button"
+            onClick={onOpenCustomerModal}
+            className="min-h-9 bg-blue-700 hover:bg-blue-800 text-white font-semibold px-3 rounded-lg text-xs inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Tambah Pelanggan</span>
+          </button>
+        }
+      />
 
-        <button
-          onClick={onOpenCustomerModal}
-          className="bg-gradient-to-r from-blue-900 to-blue-700 hover:from-blue-800 hover:to-blue-600 text-white font-medium px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 self-start shadow-sm transition cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" /> Tambah Pelanggan Baru
-        </button>
-      </div>
+      <CompactMetricStrip
+        items={[
+          {
+            id: "total",
+            label: "Total Pelanggan",
+            value: `${metrics.totalCount}`,
+            hint: "Terdaftar di outlet",
+            tone: "blue",
+          },
+          {
+            id: "active",
+            label: "Aktif di Periode",
+            value: `${metrics.activeCount} (${activePct}%)`,
+            hint: activePeriodLabel,
+            tone: "indigo",
+          },
+          ...(canSeeCustomerTotals
+            ? [
+                {
+                  id: "top-active",
+                  label: "Juara Teraktif",
+                  value: metrics.topActiveCust ? metrics.topActiveCust.name : "Belum Ada",
+                  hint: metrics.topActiveCust
+                    ? `${metrics.topActiveCust.ordersInPeriod}x (${metrics.topActiveCust.totalOrdersAllTime}x total)`
+                    : "0 transaksi",
+                  tone: "amber" as const,
+                },
+                {
+                  id: "top-spender",
+                  label: "Top Spender",
+                  value: metrics.topSpenderCust
+                    ? `Rp ${metrics.topSpenderCust.spentInPeriod.toLocaleString("id-ID")}`
+                    : "Rp 0",
+                  hint: metrics.topSpenderCust ? metrics.topSpenderCust.name : "Belum Ada",
+                  tone: "emerald" as const,
+                },
+              ]
+            : []),
+        ]}
+      />
 
-      {/* ========================================================================= */}
-      {/* 2. 4 EXECUTIVE KPI & TRACKING CARDS                                      */}
-      {/* ========================================================================= */}
-      {/* ========================================================================= */}
-      {/* 2. 4 EXECUTIVE KPI & TRACKING CARDS                                      */}
-      {/* ========================================================================= */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* Card 1: Total Pelanggan - Highlighted Blue Card */}
-        <div className="bg-blue-50/70 border border-blue-200 p-4 sm:p-5 rounded-2xl shadow-xs relative overflow-hidden group hover:border-blue-300 transition">
-          <div className="flex items-center justify-between text-xs text-blue-800 font-bold">
-            <span>Total Basis Data</span>
-            <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
-              <Users className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-zinc-900 mt-2.5 tracking-tight">
-            {metrics.totalCount} <span className="text-xs font-semibold text-blue-700">Pelanggan</span>
-          </div>
-          <p className="text-[11px] text-blue-700 font-medium mt-1 truncate">
-            Pelanggan terdaftar di outlet
-          </p>
-        </div>
-
-        {/* Card 2: Pelanggan Aktif di Periode Ini */}
-        <div className="rounded-2xl border border-indigo-200/90 bg-gradient-to-br from-indigo-50/90 via-purple-50/40 to-white p-4 sm:p-5 shadow-sm relative overflow-hidden group hover:border-indigo-300 transition">
-          <div className="flex items-center justify-between text-xs text-indigo-800 font-semibold">
-            <span>Aktif di Periode Ini</span>
-            <div className="w-8 h-8 rounded-xl bg-indigo-500 text-white flex items-center justify-center shadow-xs">
-              <Flame className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-zinc-900 mt-2.5 tracking-tight">
-            {metrics.activeCount}{" "}
-            <span className="text-xs font-semibold text-indigo-700">
-              ({metrics.totalCount > 0 ? Math.round((metrics.activeCount / metrics.totalCount) * 100) : 0}%)
-            </span>
-          </div>
-          <p className="text-[11px] text-indigo-700/90 font-medium mt-1 truncate">
-            Mencuci pada {activePeriodLabel}
-          </p>
-        </div>
-
-        {canSeeCustomerTotals && <>
-        {/* Card 3: Pelanggan Teraktif (Top Frequency) */}
-        <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/90 via-orange-50/40 to-white p-4 sm:p-5 shadow-sm relative overflow-hidden group hover:border-amber-300 transition">
-          <div className="flex items-center justify-between text-xs text-amber-800 font-semibold">
-            <span>Juara Teraktif</span>
-            <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
-              <Crown className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-base sm:text-lg font-bold text-amber-950 mt-2.5 truncate">
-            {metrics.topActiveCust ? metrics.topActiveCust.name : "Belum Ada Order"}
-          </div>
-          <p className="text-[11px] text-amber-800/90 font-medium mt-1 truncate">
-            {metrics.topActiveCust
-              ? `${metrics.topActiveCust.ordersInPeriod}x pesanan (${metrics.topActiveCust.totalOrdersAllTime}x total)`
-              : "0 transaksi di periode ini"}
-          </p>
-        </div>
-
-        {/* Card 4: Top Spender (Tertinggi Belanja) */}
-        <div className="rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/90 via-teal-50/40 to-white p-4 sm:p-5 shadow-sm relative overflow-hidden group hover:border-emerald-300 transition">
-          <div className="flex items-center justify-between text-xs text-emerald-800 font-semibold">
-            <span>Top Spender</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-xs">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-base sm:text-lg font-bold text-emerald-950 mt-2.5 truncate font-mono">
-            {metrics.topSpenderCust
-              ? `Rp ${metrics.topSpenderCust.spentInPeriod.toLocaleString("id-ID")}`
-              : "Rp 0"}
-          </div>
-          <p className="text-[11px] text-emerald-700/90 font-medium mt-1 truncate">
-            {metrics.topSpenderCust ? metrics.topSpenderCust.name : "Belum Ada"}
-          </p>
-        </div>
-        </>}
-      </div>
-
-      {/* ========================================================================= */}
-      {/* 3. SHADCN DATA TABLE DENGAN KONTROL FILTER BULANAN & SEGMEN                */}
-      {/* ========================================================================= */}
-      <ShadcnDataTable
+      {/* TanStack DataTable */}
+      <DataTable
+        tableId="customers"
+        label="Daftar Pelanggan"
         data={filteredAndSortedCustomers}
         columns={columns}
         keyExtractor={(item) => item.id}
         searchPlaceholder="Cari pelanggan (nama, WhatsApp, alamat)..."
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        searchText={(cust) =>
+          `${cust.name} ${cust.phone} ${cust.address || ""} ${cust.notes || ""}`
+        }
         paginationResetKey={JSON.stringify(filters)}
-        customFilters={
+        activeFilterChips={customerFilterChips}
+        exportFilename="pelanggan-cleanique.csv"
+        extraFilters={
           <CustomerFilterPanel
             filters={filters}
             onChange={setFilters}
@@ -724,7 +750,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
         }
         emptyMessage="Tidak ada pelanggan yang sesuai dengan filter atau kata kunci pencarian."
         emptyContent={
-          customers.length === 0 && (
+          customers.length === 0 ? (
             <EmptyStateWalkthrough
               icon={<Users className="w-5 h-5 text-zinc-400" />}
               title="Belum Ada Data Pelanggan Terdaftar"
@@ -735,7 +761,7 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
                 "Riwayat kunjungan, total transaksi, dan status loyalitas pelanggan dapat dipantau langsung dari tabel ini.",
               ]}
             />
-          )
+          ) : undefined
         }
         initialPageSize={10}
       />

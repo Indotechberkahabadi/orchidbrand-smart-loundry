@@ -21,7 +21,6 @@ import {
 import WhatsAppIcon from "../../common/WhatsAppIcon";
 import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 import { CashflowStats, Order, TabType, Tenant, Role, User, CashierShift } from "../../../types";
-import { useConfirm } from "../../common/ConfirmContext";
 import { formatCurrency } from "../../../utils/formatUtils";
 import { WAStatusData } from "../../../hooks/useWhatsAppGateway";
 import { DonutChart, BarChart, AreaLineChart } from "../../common/Charts";
@@ -71,7 +70,6 @@ export const TenantOverviewTab: React.FC<TenantOverviewTabProps> = ({
   waData,
   onSendDirectWa,
 }) => {
-  const confirm = useConfirm();
   const [sendingWaId, setSendingWaId] = useState<string | null>(null);
 
   // Period filter state (no longer limited to weekly!)
@@ -108,23 +106,8 @@ export const TenantOverviewTab: React.FC<TenantOverviewTabProps> = ({
     (o) => now - new Date(o.createdAt).getTime() > 3 * 24 * 60 * 60 * 1000
   );
 
-  const handleCompleteOrder = async (order: Order) => {
-    const confirmed = await confirm({
-      title: "Tandai Cucian Selesai?",
-      description: (
-        <span>
-          Tandai pesanan <strong>{order.invoiceNo}</strong> untuk pelanggan{" "}
-          <strong>{order.customer?.name || "Pelanggan"}</strong> sebagai selesai / sudah diambil?
-        </span>
-      ),
-      confirmText: "Ya, Tandai Selesai",
-      cancelText: "Batal",
-      variant: "info",
-    });
-
-    if (confirmed) {
-      onUpdateStatus(order.id, "completed");
-    }
+  const handleCompleteOrder = (order: Order) => {
+    onUpdateStatus(order.id, "completed");
   };
 
   const isShiftActive = Boolean(currentShift && currentShift.status === "open");
@@ -343,14 +326,14 @@ export const TenantOverviewTab: React.FC<TenantOverviewTabProps> = ({
           {/* Chart 1: Tren Omset (AreaLineChart) */}
           <div className="lg:col-span-2">
             <AreaLineChart
-              title={`Tren Nilai Pesanan (${ownerTrend.periodLabel})`}
-              subtitle="Pergerakan omset cucian laundry masuk"
+              title={`Tren Nilai Order Masuk (${ownerTrend.periodLabel})`}
+              subtitle="Akumulasi nilai pesanan cucian laundry masuk (akrual)"
               data={ownerTrend.chartData}
               height={230}
               currencyPrefix="Rp "
               color="#059669"
               summaryMetrics={{
-                totalLabel: `Total Nilai Pesanan (${ownerTrend.periodLabel})`,
+                totalLabel: `Total Nilai Order Masuk (${ownerTrend.periodLabel})`,
                 totalValue: ownerTrend.totalOmset,
                 avgLabel: "Rata-rata",
                 avgValue: ownerTrend.averageOmset,

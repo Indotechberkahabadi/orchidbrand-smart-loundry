@@ -62,27 +62,33 @@ export async function getSubscriptionSummary(tenantId: string): Promise<Subscrip
   const [owner] = await db.select().from(users).where(eq(users.id, tenant.userId));
   const subUntil = owner?.subscriptionUntil || tenant.subscriptionUntil || null;
   const remaining = subUntil ? daysRemaining(subUntil) : -999;
-  const isActive = remaining >= 0 && tenant.status === "active" && !tenant.archivedAt && !tenant.suspendedAt && owner?.status === "active" && !owner.archivedAt && !owner.suspendedAt;
+  const ownerActive = owner?.status === "active" && !owner.archivedAt && !owner.suspendedAt;
+  const isActive = remaining >= 0 && tenant.status === "active" && !tenant.archivedAt && !tenant.suspendedAt && ownerActive;
 
-  // Ambil invoice yang masih menunggu verifikasi atau belum dibayar
-  const invoices = await db
+  // Invoice yang masih menunggu verifikasi/pembayaran (hanya status relevan, bukan semua histori)
+  const pendingInvoice = (await db
     .select()
     .from(subscriptionInvoices)
-    .where(eq(subscriptionInvoices.userId, tenant.userId))
-    .orderBy(desc(subscriptionInvoices.createdAt));
-
-  const pendingInvoice =
-    invoices.find(inv => ["unpaid", "rejected", "pending_verification", "review_required"].includes(inv.status) || (inv.status === "paid" && !["active", "refunded"].includes(inv.activationStatus))) || null;
+    .where(and(eq(subscriptionInvoices.userId, tenant.userId), inArray(subscriptionInvoices.status, ["unpaid", "rejected", "pending_verification", "review_required", "paid"])))
+    .orderBy(desc(subscriptionInvoices.createdAt)))
+    .find(inv => ["unpaid", "rejected", "pending_verification", "review_required"].includes(inv.status) || (inv.status === "paid" && !["active", "refunded"].includes(inv.activationStatus))) || null;
 
   // Ambil informasi rekening platform
   const [settings] = await db.select().from(platformSettings).limit(1);
 
+  const [assignment] = await db
+    .select({ referralCodeId: referralAssignments.referralCodeId })
+    .from(referralAssignments)
+    .where(and(eq(referralAssignments.ownerId, tenant.userId), eq(referralAssignments.active, true)))
+    .limit(1);
+  const activeReferralId = assignment?.referralCodeId ?? tenant.referralCodeId;
+
   let referralCodeStr: string | null = null;
-  if (tenant.referralCodeId) {
+  if (activeReferralId) {
     const [refCode] = await db
       .select()
       .from(referralCodes)
-      .where(eq(referralCodes.id, tenant.referralCodeId));
+      .where(eq(referralCodes.id, activeReferralId));
     if (refCode) {
       referralCodeStr = refCode.code;
     }
@@ -92,11 +98,11 @@ export async function getSubscriptionSummary(tenantId: string): Promise<Subscrip
     tier: owner?.tier || tenant.tier,
     tenantId: tenant.id,
     outletName: tenant.outletName,
-    isTrial: tenant.isTrial === "true",
+    isTrial: owner ? owner.isTrial === "true" : tenant.isTrial === "true",
     isActive,
     subscriptionUntil: subUntil,
     daysRemaining: remaining,
-    status: tenant.status,
+    status: owner?.status || tenant.status,
     premiumComingSoon: isPremiumComingSoon(),
     referralCodeUsed: referralCodeStr,
     pendingInvoice: pendingInvoice ? presentInvoice(pendingInvoice) : null,
@@ -305,10 +311,19 @@ export async function uploadPaymentProof(invoiceId: string, proofUrl: string, te
   const [existing] = await tx
     .select()
     .from(subscriptionInvoices)
-    .where(and(eq(subscriptionInvoices.id, invoiceId), eq(subscriptionInvoices.tenantId, tenantId))).for("update");
+    .where(eq(subscriptionInvoices.id, invoiceId)).for("update");
 
   if (!existing) {
     throw new Error("Invoice tidak ditemukan");
+  }
+  const [branch] = await tx.select({ userId: tenants.userId }).from(tenants).where(eq(tenants.id, tenantId));
+  if (existing.tenantId !== tenantId && branch?.userId !== existing.userId) {
+    throw new Error("Invoice tidak ditemukan");
+  }
+  const [invoiceOwner] = await tx.select().from(users).where(eq(users.id, existing.userId));
+  const [actor] = actorId ? await tx.select().from(users).where(eq(users.id, actorId)) : [];
+  if (actor?.role !== "superadmin" && (!invoiceOwner || invoiceOwner.archivedAt || invoiceOwner.suspendedAt || invoiceOwner.status !== "active")) {
+    throw new Error("Akun Owner tidak aktif; hubungi admin sebelum membayar");
   }
 
   if (!existing.expiresAt || Date.parse(existing.expiresAt) <= Date.now()) throw new Error("Invoice kedaluwarsa atau memerlukan review admin");
@@ -350,14 +365,16 @@ export async function recordSubscriptionPaymentTx(invoiceId: string, adminId: st
   if (!invoice) throw new Error("Invoice tidak ditemukan");
   if (invoice.status === "paid") return invoice;
   const now = new Date().toISOString();
-  const [paid] = await tx.update(subscriptionInvoices).set({ status: "paid", paymentSource, verifiedByUserId: adminId, verifiedAt: paidAt || now, activationStatus: "pending" }).where(eq(subscriptionInvoices.id, invoice.id)).returning();
+  const paidAtIso = paidAt && !Number.isNaN(Date.parse(paidAt)) ? new Date(paidAt).toISOString() : now;
+  const paidDate = toDateOnly(new Date(paidAtIso));
+  const [paid] = await tx.update(subscriptionInvoices).set({ status: "paid", paymentSource, verifiedByUserId: adminId, verifiedAt: paidAtIso, activationStatus: "pending" }).where(eq(subscriptionInvoices.id, invoice.id)).returning();
   const [branch] = await tx.select().from(tenants).where(eq(tenants.id, invoice.tenantId));
   if (branch?.userId === invoice.userId) await tx.insert(expenses).values({
     id: `subexp-${invoice.id}`, tenantId: invoice.tenantId, type: "expense", category: "Langganan Aplikasi", amount: invoice.finalAmount,
-    notes: `Pembayaran langganan (${invoice.invoiceNo})`, expenseDate: today(), isAutoGenerated: "true", rentDurationMonths: invoice.durationMonths,
+    notes: `Pembayaran langganan (${invoice.invoiceNo})`, expenseDate: paidDate, isAutoGenerated: "true",
   }).onConflictDoNothing();
   await tx.insert(platformCashflow).values({ id: `subpcf-${invoice.id}`, type: "income", category: "subscription", amount: invoice.finalAmount,
-    date: today(), tenantId: invoice.tenantId, durationMonths: invoice.durationMonths, description: `Langganan Owner (${invoice.invoiceNo})`,
+    date: paidDate, tenantId: invoice.tenantId, durationMonths: invoice.durationMonths, description: `Langganan Owner (${invoice.invoiceNo})`,
     proofUrl: invoice.paymentProofUrl, createdByUserId: adminId,
   }).onConflictDoNothing();
   await invoiceEvent(tx, invoiceId, "payment_received", adminId, { amount: invoice.finalAmount, source: paymentSource }, `receipt:${invoiceId}`);
@@ -456,6 +473,9 @@ export async function recordManualReceipt(invoiceId: string, actorId: string, in
 }
 export async function rejectSubscriptionInvoice(invoiceId: string, adminUserId: string, reason: string) {
   return db.transaction(async tx => {
+    const [known] = await tx.select({ ownerId: subscriptionInvoices.userId }).from(subscriptionInvoices).where(eq(subscriptionInvoices.id, invoiceId));
+    if (!known) throw new Error("Invoice tidak ditemukan");
+    await lockBillingOwner(tx, known.ownerId);
     const [invoice] = await tx.select().from(subscriptionInvoices).where(eq(subscriptionInvoices.id, invoiceId)).for("update");
     if (!invoice || invoice.status !== "pending_verification") throw new Error("Hanya bukti yang menunggu verifikasi dapat ditolak");
     const [updated] = await tx.update(subscriptionInvoices).set({ status: "rejected", rejectionReason: reason.slice(0,1000), verifiedByUserId: adminUserId })
@@ -465,19 +485,49 @@ export async function rejectSubscriptionInvoice(invoiceId: string, adminUserId: 
   });
 }
 
-/** Explicit audited decision for legacy/late paid invoices. Does not bypass suspension, ownership or active quota. */
+/** Konfirmasi paket berjumlah Rp 0 (diskon/referral penuh) tanpa transfer manual/gateway. */
+export async function confirmZeroAmountInvoice(invoiceId: string, actorId: string, isAdmin: boolean) {
+  return db.transaction(async tx => {
+    const [known] = await tx.select({ ownerId: subscriptionInvoices.userId }).from(subscriptionInvoices).where(eq(subscriptionInvoices.id, invoiceId));
+    if (!known) throw new Error("Invoice tidak ditemukan");
+    if (!isAdmin && known.ownerId !== actorId) throw new Error("Akses tagihan ditolak");
+    await lockBillingOwner(tx, known.ownerId);
+    const [invoice] = await tx.select().from(subscriptionInvoices).where(eq(subscriptionInvoices.id, invoiceId)).for("update");
+    if (!invoice || invoice.finalAmount !== 0) throw new Error("Konfirmasi instan hanya untuk tagihan bernominal Rp 0");
+    if (!["unpaid", "rejected"].includes(invoice.status)) throw new Error("Status tagihan tidak dapat dikonfirmasi");
+    if (!invoice.expiresAt || Date.parse(invoice.expiresAt) <= Date.now()) throw new Error("Tagihan sudah kedaluwarsa");
+    await recordSubscriptionPaymentTx(invoice.id, isAdmin ? actorId : null, tx, undefined, "manual");
+    return activateSubscriptionInvoice(invoice.id, isAdmin ? actorId : null, tx, "manual");
+  });
+}
+
+/** Explicit audited decision for legacy/late/review invoices. Does not bypass suspension, ownership or active quota. */
 export async function reviewInvoiceActivation(invoiceId: string, adminId: string, input: { tier: string; notes: string }) {
   if (!["pro","premium"].includes(input.tier) || typeof input.notes !== "string" || input.notes.trim().length < 10 || input.notes.length > 2000) throw new Error("Paket dan alasan review lengkap diperlukan");
   await db.transaction(async tx => {
     const [admin] = await tx.select().from(users).where(eq(users.id,adminId));
     if (!admin || admin.role !== "superadmin" || admin.status !== "active" || admin.archivedAt || admin.suspendedAt) throw new Error("Admin tidak aktif");
+    const [known] = await tx.select({ ownerId: subscriptionInvoices.userId }).from(subscriptionInvoices).where(eq(subscriptionInvoices.id, invoiceId));
+    if (!known) throw new Error("Invoice tidak ditemukan");
+    await lockBillingOwner(tx, known.ownerId);
     const [invoice] = await tx.select().from(subscriptionInvoices).where(eq(subscriptionInvoices.id,invoiceId)).for("update");
-    if (!invoice || !["paid","unpaid","rejected","pending_verification"].includes(invoice.status)) throw new Error("Status invoice tidak dapat ditinjau");
+    if (!invoice || !["paid","unpaid","rejected","pending_verification","review_required","expired"].includes(invoice.status)) throw new Error("Status invoice tidak dapat ditinjau");
     if (invoice.activationStatus === "active") return;
     if (invoice.entitlementTier && invoice.entitlementTier !== input.tier) throw new Error("Paket snapshot tidak dapat diubah melalui review");
     const [plan] = invoice.planId ? await tx.select().from(plans).where(eq(plans.id,invoice.planId)) : await tx.select().from(plans).where(eq(plans.code,input.tier));
     if (!plan || (invoice.entitlementTier === null && plan.code !== input.tier && !["standard","monthly"].includes(plan.code))) throw new Error("Paket invoice tidak sesuai keputusan review");
-    await tx.update(subscriptionInvoices).set({ expiresAt: invoice.status === "paid" ? invoice.expiresAt : new Date(Date.now()+86400000).toISOString(), planId:plan.id, entitlementTier:invoice.entitlementTier || input.tier, activationReviewedAt:new Date().toISOString(),activationReviewedBy:adminId,activationReviewNotes:input.notes.trim() }).where(eq(subscriptionInvoices.id,invoiceId));
+    const funds = await invoiceFunds(tx, invoice);
+    const hasSufficientFunds = invoice.status === "paid" || funds.net >= invoice.finalAmount;
+    const nextStatus = hasSufficientFunds ? "paid" : (invoice.paymentProofUrl ? "pending_verification" : "unpaid");
+    await tx.update(subscriptionInvoices).set({
+      status: nextStatus,
+      expiresAt: hasSufficientFunds ? invoice.expiresAt : new Date(Date.now()+86400000).toISOString(),
+      planId: plan.id,
+      entitlementTier: invoice.entitlementTier || input.tier,
+      activationReviewedAt: new Date().toISOString(),
+      activationReviewedBy: adminId,
+      activationReviewNotes: input.notes.trim(),
+    }).where(eq(subscriptionInvoices.id,invoiceId));
   });
   const [updated] = await db.select().from(subscriptionInvoices).where(eq(subscriptionInvoices.id,invoiceId));
   if (updated.status === "paid") return retryInvoiceActivation(invoiceId);

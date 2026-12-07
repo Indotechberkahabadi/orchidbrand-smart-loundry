@@ -111,6 +111,13 @@ signupRoutes.get("/check-referral", rateLimit({ max: 60, windowMs: 60 * 1000 }),
       message: valRes.message || (valRes.valid ? "Kode referral valid!" : "Kode referral tidak valid atau kedaluwarsa"),
       discountType: valRes.discountType,
       discountValue: valRes.discountValue,
+      data: valRes.valid
+        ? {
+            code: valRes.code?.code || code.trim().toUpperCase(),
+            discountType: valRes.discountType,
+            discountValue: valRes.discountValue,
+          }
+        : undefined,
     });
   } catch (err: any) {
     return c.json({ success: false, message: err.message }, 500);

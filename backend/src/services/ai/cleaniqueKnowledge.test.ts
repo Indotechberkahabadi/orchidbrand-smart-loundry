@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { buildCloudInput } from "./privacy";
 import { generateLocalFallbackReply } from "./localKnowledgeEngine";
+import { formatScopedCloudReply, getLaundryFollowUp } from "./conversationScope";
+import { askLaundryAssistant } from "./index";
 import type { OperationalContext } from "./types";
 
 const sampleContext: OperationalContext = {
@@ -112,5 +114,52 @@ describe("Cleanique AI knowledge & cloud privacy", () => {
     expect(payload.history[0].content).not.toContain("OUTLET RAHASIA 99");
     expect(payload.history[0].content).not.toContain("081234567890");
     expect(JSON.stringify(payload)).not.toContain("OUTLET RAHASIA 99");
+  });
+});
+
+describe("Cakupan percakapan Asisten AI Cleanique", () => {
+  it("menjawab hitungan dasar dan menanyakan operasional Super Admin", async () => {
+    const result = await askLaundryAssistant({
+      message: "12 + 5 + 8",
+      tenantId: null,
+      user: { userId: "superadmin-test", role: "superadmin" },
+    });
+
+    expect(result.reply).toBe(`12 + 5 + 8 = 25.\n\n${getLaundryFollowUp("superadmin")}`);
+    expect(result.reply).toContain("Ada kendala di cabang atau tagihan langganan");
+  });
+
+  it("mengarahkan resep bertahap kembali ke Cleanique di mode cloud dan lokal", () => {
+    const prompt = buildCloudInput(
+      "Bagaimana cara goreng tempe?",
+      sampleContext,
+      "superadmin",
+    ).systemPrompt;
+
+    expect(prompt).toContain("[CLEANIQUE:ALIHKAN]");
+    expect(prompt).toContain("cara menggoreng tempe");
+    const redirect = getLaundryFollowUp("superadmin");
+    expect(formatScopedCloudReply("[CLEANIQUE:ALIHKAN]\nPanaskan minyak.", "superadmin")).toBe(redirect);
+    expect(generateLocalFallbackReply("Bagaimana cara goreng tempe?", sampleContext, "superadmin")).toBe(redirect);
+    expect(generateLocalFallbackReply("Cara goreng tempe pakai minyak hari ini?", sampleContext, "superadmin")).toBe(redirect);
+  });
+
+  it("menambahkan pengingat pada jawaban ringan dan membatasi isi jawabannya", () => {
+    const followUp = getLaundryFollowUp("tenant_owner");
+    expect(formatScopedCloudReply("[CLEANIQUE:RINGAN]\nKucing berarti cat.", "tenant_owner"))
+      .toBe(`Kucing berarti cat.\n\n${followUp}`);
+    expect(formatScopedCloudReply("[CLEANIQUE:RINGAN]\n1. Siapkan bahan\n2. Panaskan minyak", "tenant_owner"))
+      .toBe(followUp);
+    expect(formatScopedCloudReply("[CLEANIQUE:RINGAN]\n[ACTION:NAVIGATE:settings]", "tenant_owner"))
+      .toBe(followUp);
+    expect(formatScopedCloudReply(`[CLEANIQUE:RINGAN]\n${"a".repeat(181)}`, "tenant_owner"))
+      .toBe(followUp);
+  });
+
+  it("mempertahankan panduan operasional dan menolak keluaran provider tanpa penanda", () => {
+    const answer = "Buka Arus Kas & Rekap Langganan.\n\n[ACTION:NAVIGATE:invoices]";
+    expect(formatScopedCloudReply(`[CLEANIQUE:OPERASIONAL]\n${answer}`, "superadmin")).toBe(answer);
+    expect(() => formatScopedCloudReply("Panaskan minyak.", "superadmin"))
+      .toThrow("Format cakupan respons AI tidak valid");
   });
 });

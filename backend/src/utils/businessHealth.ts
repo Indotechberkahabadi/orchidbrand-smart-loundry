@@ -78,12 +78,37 @@ export interface BusinessHealthAnalysis {
 }
 
 export function isWashService(serviceType: string, unit: string): boolean {
-  if (unit.toLowerCase() !== "kg") return false;
+  if ((unit || "").toLowerCase() !== "kg") return false;
   const lower = (serviceType || "").toLowerCase();
-  if (lower.includes("setrika saja") || lower.includes("dry clean")) {
+  if (lower.includes("dry clean") || lower.includes("setrika saja") || lower.includes("setrika uap")) {
+    return false;
+  }
+  if (lower.includes("setrika") && !lower.includes("cuci") && !lower.includes("komplit") && !lower.includes("laundry")) {
     return false;
   }
   return true;
+}
+
+export function extractOrderWashKg(order: {
+  serviceType: string;
+  weightOrQty: number;
+  unit: string;
+  items?: string | Array<{ serviceType?: string; weightOrQty?: number; unit?: string }> | null;
+}): number {
+  if (order.items) {
+    try {
+      const parsed = typeof order.items === "string" ? JSON.parse(order.items) : order.items;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.reduce((sum, item) => {
+          const itemService = String(item?.serviceType || order.serviceType || "");
+          const itemUnit = String(item?.unit || "");
+          const qty = Number(item?.weightOrQty) || 0;
+          return isWashService(itemService, itemUnit) ? sum + qty : sum;
+        }, 0);
+      }
+    } catch {}
+  }
+  return isWashService(order.serviceType, order.unit) ? Number(order.weightOrQty) || 0 : 0;
 }
 
 export function calculateBusinessHealth(params: {
@@ -94,6 +119,7 @@ export function calculateBusinessHealth(params: {
     totalAmount: number;
     paymentStatus: string;
     status: string;
+    items?: string | null;
     createdAt?: string;
   }>;
   expenses: Array<{
@@ -104,6 +130,8 @@ export function calculateBusinessHealth(params: {
     rentDurationMonths?: number | null;
     rentStartDate?: string | null;
   }>;
+  settledOrderRevenue?: number;
+  unpaidOutstanding?: number;
   customRatios?: Partial<SopRatios> | null;
 }): BusinessHealthAnalysis {
   const ratios: SopRatios = {
@@ -113,19 +141,27 @@ export function calculateBusinessHealth(params: {
 
   const validOrders = params.orders.filter((o) => o.status !== "cancelled");
 
-  // 1. Hitung Total Kg Cucian Kiloan (Cuci Komplit / Cuci Kering)
-  const totalWashKg = validOrders
-    .filter((o) => isWashService(o.serviceType, o.unit))
-    .reduce((sum, o) => sum + (Number(o.weightOrQty) || 0), 0);
+  // 1. Hitung Total Kg Cucian Kiloan dari item layanan per pesanan
+  const totalWashKg = validOrders.reduce((sum, o) => sum + extractOrderWashKg(o), 0);
 
-  // 2. Omset & Piutang
-  const paidRevenue = validOrders
-    .filter((o) => o.paymentStatus === "paid")
-    .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+  // 2. Uang Masuk (pesanan lunas + pemasukan kas lain) & Piutang
+  const manualIncome = params.expenses
+    .filter((e) => e.type === "income")
+    .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  const orderPaidRevenue =
+    params.settledOrderRevenue !== undefined
+      ? params.settledOrderRevenue
+      : validOrders
+          .filter((o) => o.paymentStatus === "paid")
+          .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+  const paidRevenue = orderPaidRevenue + manualIncome;
 
-  const unpaidRevenue = validOrders
-    .filter((o) => o.paymentStatus === "unpaid")
-    .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+  const unpaidRevenue =
+    params.unpaidOutstanding !== undefined
+      ? params.unpaidOutstanding
+      : validOrders
+          .filter((o) => o.paymentStatus === "unpaid")
+          .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
 
   const totalRevenue = paidRevenue + unpaidRevenue;
 
@@ -203,11 +239,14 @@ export function calculateBusinessHealth(params: {
     buildAuditItem("plastic", "Plastik Packing", "Kg Cucian", totalWashKg, estPlasticCost, actualPlastic),
   ];
 
-  // 5. Rent Tracking (Sewa Ruko)
-  const rentExpenses = validExpenses.filter((e) => {
-    const cat = (e.category || "").toLowerCase();
-    return cat.includes("sewa") || (e.rentDurationMonths && e.rentDurationMonths > 1);
-  });
+  // 5. Rent Tracking (Sewa Ruko - tidak termasuk Langganan Aplikasi SaaS)
+  const rentExpenses = validExpenses
+    .filter((e) => {
+      const cat = (e.category || "").toLowerCase();
+      if (cat.includes("langganan")) return false;
+      return cat.includes("sewa") || (e.rentDurationMonths && e.rentDurationMonths > 1);
+    })
+    .sort((a, b) => (b.rentStartDate || b.expenseDate || "").localeCompare(a.rentStartDate || a.expenseDate || ""));
 
   let rentInfo: RentTrackingInfo = {
     hasRent: false,

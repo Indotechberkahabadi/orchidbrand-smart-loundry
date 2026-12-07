@@ -3,6 +3,7 @@ import { X, UserPlus, ShieldCheck, Store, Briefcase, User, Info, Building2 } fro
 import { Role, Tenant } from "../../types";
 import { useToast } from "../common/ToastContext";
 import { ModalWrapper } from "../common/ModalWrapper";
+import { generateSecurePassword } from "../../utils/password";
 
 export interface CreateUserDataPayload {
   readonly name: string;
@@ -35,7 +36,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
   const toast = useToast();
   const [name, setName] = useState<string>("");
   const [email, setEmail] = useState<string>("");
-  const [password, setPassword] = useState<string>("123456");
+  const [password, setPassword] = useState<string>(() => generateSecurePassword(12));
   const [role, setRole] = useState<Role>("staff");
   const [status, setStatus] = useState<"active" | "inactive">("active");
 
@@ -58,7 +59,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
   const resetForm = (): void => {
     setName("");
     setEmail("");
-    setPassword("123456");
+    setPassword(generateSecurePassword(12));
     setRole("staff");
     setStatus("active");
     setTenantMode("existing");
@@ -96,12 +97,18 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
       return;
     }
 
+    const cleanPassword = password.trim();
+    if (cleanPassword.length < 10 || cleanPassword.length > 128) {
+      toast.warning("Kata Sandi Tidak Valid", "Kata sandi awal harus minimal 10 karakter (maks. 128).");
+      return;
+    }
+
     try {
       setSubmitting(true);
       await onSubmit({
         name: cleanName,
         email: cleanEmail,
-        password: password.trim() || "123456",
+        password: cleanPassword,
         role,
         tenantId:
           role === "superadmin" || role === "marketing"
@@ -187,14 +194,26 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Kata Sandi Awal
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-zinc-700">
+                    Kata Sandi Awal (min. 10 karakter)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setPassword(generateSecurePassword(12))}
+                    className="text-[11px] font-medium text-blue-700 hover:text-blue-900 underline cursor-pointer"
+                  >
+                    Acak
+                  </button>
+                </div>
                 <input
                   type="text"
+                  required
+                  minLength={10}
+                  maxLength={128}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="123456"
+                  placeholder="Minimal 10 karakter"
                   className="w-full text-xs border border-zinc-200 rounded-lg px-3 py-2 bg-zinc-50/50 focus:bg-white focus:ring-1 focus:ring-blue-600 focus:border-blue-600 outline-none font-mono transition"
                 />
               </div>

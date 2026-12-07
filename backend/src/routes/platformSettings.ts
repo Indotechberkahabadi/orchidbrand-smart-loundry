@@ -2,10 +2,31 @@ import { Hono } from "hono";
 import { db } from "../db/index";
 import { platformSettings } from "../db/schema";
 import { eq } from "drizzle-orm";
+import { z } from "zod";
 import { authMiddleware } from "../middleware/auth";
 import { requireRole } from "../middleware/rbac";
 import { loadPlatformQris } from "../services/subscriptionQris";
 import { QrisCheckoutError, validateStaticQris } from "../services/qrisPayload";
+
+const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
+
+const platformSettingsUpdateSchema = z.object({
+  platformName: z.string().trim().min(1).max(120).optional(),
+  platformLogo: optionalText(500),
+  bankName: optionalText(60),
+  bankAccountNumber: optionalText(60),
+  bankAccountName: optionalText(120),
+  qrisInfo: optionalText(2000),
+  ewalletName: optionalText(60),
+  ewalletNumber: optionalText(60),
+  ewalletAccountName: optionalText(120),
+  defaultTrialDays: z.coerce.number().int().min(0).max(90).optional(),
+  defaultAiDailyQuota: z.coerce.number().int().min(0).max(10000).optional(),
+  supportPhone: optionalText(40),
+  supportEmail: optionalText(120),
+  termsUrl: optionalText(500),
+  privacyUrl: optionalText(500),
+});
 
 async function inspectPlatformQris(qrisInfo: string | null | undefined) {
   if (!qrisInfo) return { valid: false as const, error: "QRIS belum dikonfigurasi." };
@@ -103,13 +124,18 @@ platformSettingsRoutes.get("/", requireRole(["superadmin"]), async (c) => {
  */
 platformSettingsRoutes.put("/", requireRole(["superadmin"]), async (c) => {
   try {
-    const body = await c.req.json();
+    const rawBody = await c.req.json();
+    const parsed = platformSettingsUpdateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({
+        success: false,
+        message: "Pengaturan platform tidak valid (durasi trial 0-90 hari, kuota AI 0-10000).",
+      }, 400);
+    }
+    const body = parsed.data;
     let [existing] = await db.select().from(platformSettings).limit(1);
 
     const nowIso = new Date().toISOString();
-    if (body.qrisInfo !== undefined && body.qrisInfo !== null && typeof body.qrisInfo !== "string") {
-      return c.json({ success: false, message: "Lokasi gambar QRIS tidak valid." }, 422);
-    }
     if (body.qrisInfo && body.qrisInfo !== existing?.qrisInfo) {
       try { await loadPlatformQris(body.qrisInfo); }
       catch (error) {
@@ -119,7 +145,7 @@ platformSettingsRoutes.put("/", requireRole(["superadmin"]), async (c) => {
     }
 
     const updates: Partial<typeof platformSettings.$inferInsert> = {
-      platformName: body.platformName !== undefined ? String(body.platformName).trim() : existing?.platformName,
+      platformName: body.platformName !== undefined ? body.platformName : existing?.platformName,
       platformLogo: body.platformLogo !== undefined ? body.platformLogo : existing?.platformLogo,
       bankName: body.bankName !== undefined ? body.bankName : existing?.bankName,
       bankAccountNumber:
@@ -132,10 +158,10 @@ platformSettingsRoutes.put("/", requireRole(["superadmin"]), async (c) => {
       ewalletAccountName:
         body.ewalletAccountName !== undefined ? body.ewalletAccountName : existing?.ewalletAccountName,
       defaultTrialDays:
-        body.defaultTrialDays !== undefined ? Number(body.defaultTrialDays) : existing?.defaultTrialDays,
+        body.defaultTrialDays !== undefined ? body.defaultTrialDays : existing?.defaultTrialDays,
       defaultAiDailyQuota:
         body.defaultAiDailyQuota !== undefined
-          ? Number(body.defaultAiDailyQuota)
+          ? body.defaultAiDailyQuota
           : existing?.defaultAiDailyQuota,
       supportPhone: body.supportPhone !== undefined ? body.supportPhone : existing?.supportPhone,
       supportEmail: body.supportEmail !== undefined ? body.supportEmail : existing?.supportEmail,

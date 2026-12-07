@@ -51,17 +51,16 @@ export const ProcessWithdrawalModal: React.FC<ProcessWithdrawalModalProps> = ({
   };
 
   const handleProcessReject = async () => {
-    const reason = prompt("Masukkan alasan penolakan penarikan dana:");
-    if (reason === null) return;
-    if (!reason.trim()) {
-      alert("Alasan penolakan wajib diisi");
+    const reason = notes.trim();
+    if (!reason) {
+      setError("Isi alasan penolakan pada kolom Catatan Admin sebelum menolak penarikan.");
       return;
     }
 
     setSubmitting(true);
     setError(null);
     try {
-      const res = await onConfirm(withdrawal.id, "rejected", reason.trim());
+      const res = await onConfirm(withdrawal.id, "rejected", reason);
       if (res.success) {
         onClose();
       } else {

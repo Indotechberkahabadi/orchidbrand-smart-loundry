@@ -3,33 +3,29 @@ import {
   Store,
   Save,
   Calendar,
-  Edit2,
   User as UserIcon,
   Calculator,
-  ArrowRight,
-  CheckCircle2,
-  Clock,
-  Shield,
-  Sliders,
   Check,
   Tag,
   CreditCard,
   CheckCheck,
   Copy,
-  Smartphone,
   Printer,
   Building2,
   Crown,
+  ChevronDown,
 } from "lucide-react";
 import { Tenant, User, AccountTier, ACCOUNT_TIERS, isFeatureAccessible } from "../../types";
 import { useToast } from "../common/ToastContext";
 import WhatsAppIcon from "../common/WhatsAppIcon";
-import { EditProfileModal } from "../modals/EditProfileModal";
 import { StaffManagementSection } from "./StaffManagementSection";
 import { ServicesTab } from "./ServicesTab";
 import { ThermalPrinterSettingsSection } from "./ThermalPrinterSettingsSection";
 import { BranchManagementSection } from "./BranchManagementSection";
 import { PremiumFeatureLock } from "../common/PremiumFeatureLock";
+import { PageToolbar } from "../common/PageToolbar";
+import { formatOutletOpeningHours, parseOpeningHours } from "../../utils/openingHours";
+import { checkUserActiveStatus } from "../../utils/subscriptionUtils";
 
 interface SettingsTabProps {
   onSelectBranch?: (id: string) => void;
@@ -60,6 +56,9 @@ interface SettingsTabProps {
   waStatus?: "disconnected" | "connecting" | "qrcode" | "connected";
   setActiveTab?: (tab: any) => void;
 }
+
+const settingsFieldClass =
+  "min-h-10 w-full rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-500 hover:bg-white focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600";
 
 const SubTabSkeleton: React.FC = () => (
   <div className="space-y-4 opacity-75">
@@ -111,18 +110,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       : resolvedTenant?.id || (tenants && tenants[0]?.id) || currentUser?.tenantId || "tenant-01";
 
   // Tier-based feature access
-  const effectiveTier = (resolvedTenant?.tier || tenant?.tier || "pro") as AccountTier;
-  const isStaffLocked = !isFeatureAccessible(effectiveTier, "employee_management");
-  const isPrinterLocked = !isFeatureAccessible(effectiveTier, "thermal_printer");
-  const isBranchLocked = !isFeatureAccessible(effectiveTier, "branch_management");
-  const learnMoreSubscription = ACCOUNT_TIERS.premium.isComingSoon ? undefined : () => setActiveTab && setActiveTab("subscription");
+  const effectiveTier = (currentUser?.tier || resolvedTenant?.tier || tenant?.tier || "pro") as AccountTier;
+  const premiumComingSoon = currentUser?.premiumComingSoon ?? ACCOUNT_TIERS.premium.isComingSoon;
+  const isStaffLocked = !isFeatureAccessible(effectiveTier, "employee_management", premiumComingSoon);
+  const isPrinterLocked = !isFeatureAccessible(effectiveTier, "thermal_printer", premiumComingSoon);
+  const isBranchLocked = !isFeatureAccessible(effectiveTier, "branch_management", premiumComingSoon);
+  const learnMoreSubscription = premiumComingSoon ? undefined : () => setActiveTab && setActiveTab("subscription");
 
   const [ownerName, setOwnerName] = useState(currentUser?.name || "");
   const [outletName, setOutletName] = useState(tenant?.outletName || resolvedTenant?.outletName || "");
   const [phone, setPhone] = useState(tenant?.phone || resolvedTenant?.phone || "");
   const [address, setAddress] = useState(tenant?.address || resolvedTenant?.address || "");
   const [savingProfile, setSavingProfile] = useState(false);
-  const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
 
   // Cashier shift enable/disable state
   const activeTenantObj = tenant || resolvedTenant;
@@ -138,18 +137,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const displayOutletName = outletName.trim() || tenant?.outletName || currentUser?.tenantName || "Outlet Laundry";
   const displayAddress = address.trim() || tenant?.address || "-";
   const displayPhone = phone.trim() || tenant?.phone || "-";
+  const openingHoursInfo = parseOpeningHours(activeTenantObj?.openingHours);
+  const openingHoursSummary = formatOutletOpeningHours(activeTenantObj?.openingHours);
+  const openingHoursInline = openingHoursInfo.lines.join(" | ");
 
-  const handleCopyPreviewText = () => {
+  const handleCopyPreviewText = async () => {
     const textToCopy =
       previewMessageType === "nota_masuk"
-        ? `Halo Kak Sarah Wijaya! 👋 Terima kasih telah mencuci di *${displayOutletName}*.\n\nPesanan cucian Anda telah kami terima dengan rincian nota digital:\n\n📄 *No. Nota:* #ORD-20260925-001\n📅 *Waktu Masuk:* 25 Sep 2026, 14:15 WIB\n🧺 *Paket:* Cuci Kering Setrika (3.5 Kg)\n💵 *Total Biaya:* Rp 28.000\n💰 *Status Bayar:* LUNAS (QRIS / Tunai)\n⏱️ *Estimasi Selesai:* Besok, 17:00 WIB\n\n⏰ *Jam Operasional:*\n• Senin - Sabtu : 08.00 - 20.00 WIB\n\n📍 *Lokasi:* ${displayAddress}\n📞 *Telp/WA:* ${displayPhone}\n\nKami akan mengabari Anda kembali via WhatsApp begitu cucian selesai dan siap diambil. Terima kasih! 🙏`
-        : `Halo Kak Sarah Wijaya! 👋\n\nKabar gembira, cucian Anda di *${displayOutletName}* sudah *SELESAI & SIAP DIAMBIL* 🧺✨\n\n📄 *No. Nota:* #ORD-20260925-001\n🧺 *Paket:* Cuci Kering Setrika (3.5 Kg) - Bersih, Wangi & Rapi\n💰 *Status:* LUNAS\n\n📍 *Alamat Ambil:* ${displayAddress}\n⏰ *Jam Operasional:* Senin - Sabtu : 08.00 - 20.00 WIB\n📞 *Kontak Toko:* ${displayPhone}\n\nTerima kasih telah mempercayakan pakaian Anda kepada kami! 🙏`;
+        ? `Halo Kak Sarah Wijaya! 👋 Terima kasih telah mencuci di *${displayOutletName}*.\n\nPesanan cucian Anda telah kami terima dengan rincian nota digital:\n\n📄 *No. Nota:* #ORD-20260925-001\n📅 *Waktu Masuk:* 25 Sep 2026, 14:15 WIB\n🧺 *Paket:* Cuci Kering Setrika (3.5 Kg)\n💵 *Total Biaya:* Rp 28.000\n💰 *Status Bayar:* LUNAS (QRIS / Tunai)\n⏱️ *Estimasi Selesai:* Besok, 17:00 WIB\n\n⏰ *Jam Operasional:*\n${openingHoursSummary}\n\n📍 *Lokasi:* ${displayAddress}\n📞 *Telp/WA:* ${displayPhone}\n\nKami akan mengabari Anda kembali via WhatsApp begitu cucian selesai dan siap diambil. Terima kasih! 🙏`
+        : `Halo Kak Sarah Wijaya! 👋\n\nKabar gembira, cucian Anda di *${displayOutletName}* sudah *SELESAI & SIAP DIAMBIL* 🧺✨\n\n📄 *No. Nota:* #ORD-20260925-001\n🧺 *Paket:* Cuci Kering Setrika (3.5 Kg) - Bersih, Wangi & Rapi\n💰 *Status:* LUNAS\n\n📍 *Alamat Ambil:* ${displayAddress}\n⏰ *Jam Operasional:* ${openingHoursInline}\n📞 *Kontak Toko:* ${displayPhone}\n\nTerima kasih telah mempercayakan pakaian Anda kepada kami! 🙏`;
 
-    if (navigator?.clipboard) {
-      navigator.clipboard.writeText(textToCopy);
+    try {
+      await navigator.clipboard.writeText(textToCopy);
       setCopiedPreview(true);
-      setTimeout(() => setCopiedPreview(false), 2000);
+      window.setTimeout(() => setCopiedPreview(false), 2000);
       toast.success("Teks Disalin", "Contoh format pesan notifikasi WhatsApp disalin ke clipboard.");
+    } catch {
+      toast.error("Teks Gagal Disalin", "Coba salin pesan secara manual dari pratinjau.");
     }
   };
 
@@ -226,376 +230,290 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     }
   };
 
-  const expDateStr = tenant?.subscriptionUntil || "2027-01-15";
-  const expDate = new Date(expDateStr);
-  const today = new Date();
-  const diffDays = Math.ceil((expDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  const isExpired = diffDays <= 0;
+  const ownerSubStatus = checkUserActiveStatus(
+    currentUser ||
+      ({
+        id: "owner",
+        name: ownerName || "Owner",
+        email: "",
+        role: "tenant_owner",
+        tier: activeTenantObj?.tier || "free",
+        subscriptionUntil: activeTenantObj?.subscriptionUntil || null,
+        status: activeTenantObj?.status || "active",
+      } as User)
+  );
+  const diffDays = ownerSubStatus.daysRemaining;
+  const isExpired = ownerSubStatus.isExpired;
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-12">
-      {/* Clean Page Header */}
-      <div className="pb-3 border-b border-zinc-200/80">
-        <h1 className="text-xl sm:text-2xl font-bold text-zinc-900 tracking-tight">
-          Pengaturan
-        </h1>
-        <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
-          Kelola profil cabang, master layanan, manajemen staf, printer thermal kasir, dan status langganan outlet.
-        </p>
-      </div>
+    <div className="mx-auto max-w-6xl space-y-3 pb-8 sm:space-y-4">
+      <PageToolbar
+        title="Pengaturan"
+        tabs={
+          <nav aria-label="Bagian pengaturan" className="grid grid-cols-5 items-center gap-0.5 sm:flex sm:flex-wrap sm:gap-1">
+            {([
+              { id: "profil", label: "Profil Outlet", shortLabel: "Profil", icon: Store },
+              { id: "layanan", label: "Layanan", shortLabel: "Layanan", icon: Tag },
+              { id: "staf", label: "Staf", shortLabel: "Staf", icon: UserIcon, premium: true },
+              { id: "printer", label: "Printer & Struk", shortLabel: "Printer", icon: Printer, premium: true },
+              { id: "cabang", label: "Cabang", shortLabel: "Cabang", icon: Building2, premium: true },
+            ] as const).map((tab) => {
+              const Icon = tab.icon;
+              const isActive = settingsTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  aria-label={"premium" in tab ? `${tab.label} (Premium)` : tab.label}
+                  onClick={() => setSettingsTab(tab.id)}
+                  className={`relative inline-flex min-h-10 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 text-[11px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:min-h-9 sm:flex-row sm:gap-1.5 sm:px-2.5 sm:text-xs ${
+                    isActive ? "bg-blue-50 text-blue-800" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+                  }`}
+                >
+                  <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span className="sm:hidden">{tab.shortLabel}</span>
+                  <span className="hidden sm:inline whitespace-nowrap">{tab.label}</span>
+                  {"premium" in tab && (
+                    <Crown aria-hidden="true" className="absolute right-0.5 top-0.5 size-3 shrink-0 text-amber-700 sm:static" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        }
+      />
 
-      {/* Internal Sub-Tab Navigation */}
-      <div className="flex items-center gap-1 bg-zinc-100 rounded-xl p-1 w-fit flex-wrap">
-        {([
-          { id: "profil", label: "Profil Outlet", icon: Store },
-          { id: "layanan", label: "Master Layanan", icon: Tag },
-          { id: "staf", label: "Manajemen Staf", icon: UserIcon, badge: "Premium" },
-          { id: "printer", label: "Printer & Struk", icon: Printer, badge: "Premium" },
-          { id: "cabang", label: "Manajemen Cabang", icon: Building2, badge: "Premium" },
-        ] as { id: SettingsSubTab; label: string; icon: React.ElementType; badge?: string }[]).map((tab) => {
-          const Icon = tab.icon;
-          const isActive = settingsTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setSettingsTab(tab.id)}
-              className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${
-                isActive
-                  ? "bg-white text-zinc-900 shadow-sm"
-                  : "text-zinc-500 hover:text-zinc-700"
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-              {tab.badge && (
-                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-400 border border-amber-300/60 dark:border-amber-800/60 flex items-center gap-0.5">
-                  <Crown className="w-2.5 h-2.5 text-amber-600 dark:text-amber-400" />
-                  <span>{tab.badge}</span>
+      {settingsTab === "profil" && (
+        <div className="grid items-start gap-3 sm:gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
+          <form onSubmit={handleProfileSubmit} className="min-w-0 rounded-xl border border-zinc-200 bg-white">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-zinc-100 px-3.5 py-3 sm:px-4">
+              <h2 className="text-sm font-bold text-zinc-900">Informasi Cabang</h2>
+              {resolvedTenant?.id && (
+                <span title={resolvedTenant.id} className="max-w-full truncate text-xs text-zinc-500">
+                  ID: {resolvedTenant.id}
                 </span>
               )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* === TAB: PROFIL OUTLET === */}
-      {settingsTab === "profil" && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Kolom Kiri: Form Informasi Cabang (7 cols) */}
-        <form
-          onSubmit={handleProfileSubmit}
-          className="lg:col-span-7 bg-white rounded-xl border border-zinc-200/90 shadow-2xs p-5 space-y-4"
-        >
-          <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center border border-blue-100 shadow-2xs">
-                <Store className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="font-bold text-zinc-900 text-sm">Informasi Cabang</h2>
-                <p className="text-[11px] text-zinc-500">Profil dan kontak operasional outlet</p>
-              </div>
             </div>
-            <span className="text-[11px] font-mono text-zinc-400 font-medium">
-              ID: {tenant?.id || "tenant-01"}
-            </span>
-          </div>
 
-          <div className="space-y-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
+            <div className="grid grid-cols-1 gap-x-3 gap-y-3 p-3.5 min-[380px]:grid-cols-2 sm:px-4">
+              <label className="grid min-w-0 content-start gap-1 text-xs font-semibold text-zinc-700">
                 Nama Pemilik Cabang
+                <input
+                  type="text"
+                  value={ownerName}
+                  onChange={(e) => setOwnerName(e.target.value)}
+                  required
+                  placeholder="Contoh: Budi Santoso"
+                  className={settingsFieldClass}
+                />
               </label>
-              <input
-                type="text"
-                value={ownerName}
-                onChange={(e) => setOwnerName(e.target.value)}
-                required
-                placeholder="Contoh: Budi Santoso"
-                className="w-full px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent transition bg-zinc-50/50 hover:bg-white focus:bg-white text-zinc-900"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                Nama Cabang
-              </label>
-              <input
-                type="text"
-                value={outletName}
-                onChange={(e) => setOutletName(e.target.value)}
-                required
-                placeholder="Contoh: Laundry Cleanique - Cabang Melati"
-                className="w-full px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent transition bg-zinc-50/50 hover:bg-white focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
+              <label className="grid min-w-0 content-start gap-1 text-xs font-semibold text-zinc-700">
                 Nomor Telepon
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  required
+                  placeholder="Contoh: 081234567890"
+                  className={settingsFieldClass}
+                />
               </label>
-              <input
-                type="text"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                required
-                placeholder="Contoh: 081234567890"
-                className="w-full px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent transition bg-zinc-50/50 hover:bg-white focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
+              <label className="grid min-w-0 content-start gap-1 text-xs font-semibold text-zinc-700 min-[380px]:col-span-2">
+                Nama Cabang
+                <input
+                  type="text"
+                  value={outletName}
+                  onChange={(e) => setOutletName(e.target.value)}
+                  required
+                  placeholder="Contoh: Laundry Cleanique Cabang Melati"
+                  className={settingsFieldClass}
+                />
+              </label>
+              <label className="grid min-w-0 content-start gap-1 text-xs font-semibold text-zinc-700 min-[380px]:col-span-2">
                 Alamat Outlet
+                <textarea
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  required
+                  rows={2}
+                  placeholder="Contoh: Jl. Melati Raya No. 45"
+                  className={`${settingsFieldClass} resize-y`}
+                />
               </label>
-              <textarea
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                required
-                rows={3}
-                placeholder="Contoh: Jl. Melati Raya No. 45, Jakarta Selatan"
-                className="w-full px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent transition bg-zinc-50/50 hover:bg-white focus:bg-white resize-none"
-              />
             </div>
 
-            <div className="pt-2 flex justify-end">
+            <div className="flex justify-end border-t border-zinc-100 px-3.5 py-2.5 sm:px-4">
               <button
                 type="submit"
                 disabled={savingProfile}
-                className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold text-xs transition shadow-xs flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white transition-colors hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-50"
               >
-                <Save className="w-3.5 h-3.5" />
-                <span>{savingProfile ? "Menyimpan..." : "Simpan Profil Cabang"}</span>
+                <Save aria-hidden="true" className="size-4" />
+                {savingProfile ? "Menyimpan..." : "Simpan Profil Cabang"}
               </button>
             </div>
-          </div>
-        </form>
+          </form>
 
-        {/* Kolom Kanan: Masa Aktif Langganan & Integrasi WhatsApp (5 cols) */}
-        <div className="lg:col-span-5 space-y-4">
-          {/* Card Masa Aktif Langganan */}
-          <div className="bg-white rounded-xl border border-zinc-200/90 shadow-2xs p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100 shadow-2xs">
-                  <Calendar className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-zinc-900 text-sm">Status Langganan</h3>
-                  <p className="text-[11px] text-zinc-500">Masa aktif lisensi sistem outlet</p>
-                </div>
-              </div>
-              <span
-                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                  isExpired
-                    ? "bg-rose-50 text-rose-700 border border-rose-200"
-                    : diffDays <= 7
-                    ? "bg-amber-50 text-amber-800 border border-amber-200"
-                    : "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                }`}
-              >
-                {isExpired ? "Habis" : diffDays <= 7 ? "Kritis" : "Aktif"}
-              </span>
-            </div>
-
-            <div className="p-3.5 rounded-lg bg-zinc-50/70 border border-zinc-200/80 space-y-2">
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-zinc-500">Berlaku Hingga</span>
-                <span className="font-bold text-zinc-900 font-mono">
-                  {expDate.toLocaleDateString("id-ID", {
-                    day: "numeric",
-                    month: "long",
-                    year: "numeric",
-                  })}
+          <div className="min-w-0 space-y-3 sm:space-y-4">
+            <section className="rounded-xl border border-zinc-200 bg-white p-3.5 sm:px-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-900">
+                  <Calendar aria-hidden="true" className="size-4 text-zinc-500" />
+                  Status Langganan
+                </h2>
+                <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
+                  isExpired ? "bg-rose-50 text-rose-700" : diffDays <= 7 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"
+                }`}>
+                  {isExpired ? "Habis" : diffDays <= 7 ? "Kritis" : "Aktif"}
                 </span>
               </div>
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-zinc-500">Sisa Waktu</span>
-                <span
-                  className={`font-bold ${
-                    isExpired
-                      ? "text-rose-600"
-                      : diffDays <= 7
-                      ? "text-amber-600"
-                      : "text-emerald-700"
-                  }`}
-                >
-                  {isExpired ? "Sudah Berakhir" : `${diffDays} Hari Lagi`}
-                </span>
-              </div>
-            </div>
 
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
-              Hubungi Super Admin Laundry Cleanique jika ingin memperpanjang masa aktif langganan toko Anda.
-            </p>
-
-            {setActiveTab && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("subscription")}
-                className="w-full py-2.5 px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-              >
-                <CreditCard className="w-3.5 h-3.5 text-blue-700" />
-                <span>Kelola & Perpanjang Langganan</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Bagian 2: Preview Notifikasi Chat WhatsApp Otomatis */}
-      <div className="bg-white rounded-xl border border-zinc-200/90 shadow-2xs p-5 space-y-4">
-          <div>
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3 gap-2 flex-wrap">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100 shadow-2xs">
-                  <WhatsAppIcon className="w-4 h-4 text-emerald-600" />
+              <dl className="mt-2.5 space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <dt className="text-zinc-600">Berlaku hingga</dt>
+                  <dd className="font-semibold tabular-nums text-zinc-900">{ownerSubStatus.formattedExpiry}</dd>
                 </div>
-                <div>
-                  <h3 className="font-bold text-zinc-900 text-sm">Preview Notifikasi WhatsApp</h3>
-                  <p className="text-[11px] text-zinc-500">Pesan otomatis dengan identitas cabang Anda</p>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <dt className="text-zinc-600">Sisa waktu</dt>
+                  <dd className={`font-semibold tabular-nums ${
+                    isExpired ? "text-rose-700" : diffDays <= 7 ? "text-amber-800" : "text-zinc-900"
+                  }`}>
+                    {isExpired ? "Sudah berakhir" : diffDays === 0 ? "Berakhir hari ini" : `${diffDays} hari lagi`}
+                  </dd>
                 </div>
-              </div>
-              <div className="flex items-center bg-zinc-100 p-0.5 rounded-lg border border-zinc-200/60 shrink-0">
+              </dl>
+
+              {setActiveTab ? (
                 <button
                   type="button"
-                  onClick={() => setPreviewMessageType("nota_masuk")}
-                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition cursor-pointer ${
-                    previewMessageType === "nota_masuk"
-                      ? "bg-white text-zinc-900 shadow-2xs"
-                      : "text-zinc-500 hover:text-zinc-800"
+                  onClick={() => setActiveTab("subscription")}
+                  className={`mt-3 inline-flex w-full min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                    isExpired || diffDays <= 7
+                      ? "bg-blue-700 text-white hover:bg-blue-800"
+                      : "border border-zinc-200 text-blue-800 hover:bg-blue-50"
                   }`}
                 >
-                  Nota Masuk
+                  <CreditCard aria-hidden="true" className="size-4" />
+                  Kelola & Perpanjang Langganan
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewMessageType("siap_ambil")}
-                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition cursor-pointer ${
-                    previewMessageType === "siap_ambil"
-                      ? "bg-white text-zinc-900 shadow-2xs"
-                      : "text-zinc-500 hover:text-zinc-800"
-                  }`}
-                >
-                  Siap Diambil
-                </button>
-              </div>
-            </div>
-
-            {/* WhatsApp Chat Bubble Mockup */}
-            <div className="mt-3.5 rounded-xl bg-zinc-50/80 border border-zinc-200/70 p-3.5 space-y-2">
-              <div className="flex items-center justify-between text-[10.5px] text-zinc-500 border-b border-zinc-200/60 pb-1.5">
-                <span className="font-medium flex items-center gap-1 text-emerald-900">
-                  <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
-                  Kirim Dari: <strong className="font-bold text-zinc-900">{displayOutletName}</strong>
-                </span>
-                <span className="font-mono text-zinc-400 text-[10px]">Tampilan Pelanggan</span>
-              </div>
-
-              {/* Chat Message Bubble */}
-              <div className="bg-white rounded-xl rounded-tl-xs p-3.5 shadow-2xs border border-zinc-200/70 text-[11px] text-zinc-800 space-y-2 leading-relaxed font-sans">
-                {previewMessageType === "nota_masuk" ? (
-                  <>
-                    <p>
-                      Halo Kak <strong>Sarah Wijaya</strong>! 👋 Terima kasih telah mempercayakan pakaian Anda di <strong>{displayOutletName}</strong>.
-                    </p>
-                    <p className="text-zinc-600">
-                      Pesanan cucian Anda telah kami terima dengan rincian nota digital:
-                    </p>
-                    <div className="bg-zinc-50 p-2.5 rounded-lg border border-zinc-200/60 space-y-1 font-mono text-[10.5px]">
-                      <div>📄 <strong>No. Nota:</strong> #ORD-20260925-001</div>
-                      <div>📅 <strong>Waktu Masuk:</strong> 25 Sep 2026, 14:15 WIB</div>
-                      <div>🧺 <strong>Paket:</strong> Cuci Kering Setrika (3.5 Kg)</div>
-                      <div>💵 <strong>Total Biaya:</strong> Rp 28.000</div>
-                      <div>💰 <strong>Status Bayar:</strong> <span className="text-emerald-700 font-bold">LUNAS (QRIS / Tunai)</span></div>
-                      <div>⏱️ <strong>Estimasi Selesai:</strong> Besok, 17:00 WIB</div>
-                    </div>
-                    <div className="pt-1.5 border-t border-zinc-100 text-[10px] text-zinc-500 space-y-0.5 leading-snug">
-                      <div>⏰ <strong>Jam Operasional:</strong> Senin - Sabtu : 08.00 - 20.00 WIB</div>
-                      <div>📍 <strong>Lokasi:</strong> {displayAddress}</div>
-                      <div>📞 <strong>Telp/WA:</strong> {displayPhone}</div>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <p>
-                      Halo Kak <strong>Sarah Wijaya</strong>! 👋
-                    </p>
-                    <p className="font-semibold text-emerald-800">
-                      Kabar gembira, cucian Anda di <strong>{displayOutletName}</strong> sudah SELESAI & SIAP DIAMBIL 🧺✨
-                    </p>
-                    <div className="bg-zinc-50 p-2.5 rounded-lg border border-zinc-200/60 space-y-1 font-mono text-[10.5px]">
-                      <div>📄 <strong>No. Nota:</strong> #ORD-20260925-001</div>
-                      <div>🧺 <strong>Paket:</strong> Cuci Kering Setrika (3.5 Kg) - Bersih & Rapi</div>
-                      <div>💰 <strong>Status:</strong> <span className="text-emerald-700 font-bold">LUNAS</span></div>
-                    </div>
-                    <div className="pt-1.5 border-t border-zinc-100 text-[10px] text-zinc-500 space-y-0.5 leading-snug">
-                      <div>📍 <strong>Alamat Ambil:</strong> {displayAddress}</div>
-                      <div>⏰ <strong>Jam Operasional:</strong> Senin - Sabtu : 08.00 - 20.00 WIB</div>
-                      <div>📞 <strong>Kontak Toko:</strong> {displayPhone}</div>
-                    </div>
-                  </>
-                )}
-
-                {/* Bubble Timestamp & Status */}
-                <div className="flex items-center justify-end gap-1 text-[9.5px] text-zinc-400 font-mono pt-1">
-                  <span>14:20</span>
-                  <CheckCheck className="w-3.5 h-3.5 text-sky-500" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Footer Card Controls */}
-          <div className="pt-2 border-t border-zinc-100 flex items-center justify-between gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={handleCopyPreviewText}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 transition cursor-pointer shadow-2xs"
-            >
-              {copiedPreview ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="text-emerald-700">Teks Disalin!</span>
-                </>
               ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>Salin Format Pesan</span>
-                </>
+                <p className="mt-2.5 text-xs text-zinc-600">Hubungi Super Admin Laundry Cleanique untuk memperpanjang langganan.</p>
               )}
-            </button>
+            </section>
 
-            {onOpenWhatsAppModal && (
-              <button
-                type="button"
-                onClick={onOpenWhatsAppModal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-850 border border-emerald-200 text-xs font-semibold transition cursor-pointer shadow-2xs"
-              >
-                <WhatsAppIcon className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Pengaturan Gateway WA</span>
-              </button>
-            )}
+            <section className="min-w-0 rounded-xl border border-zinc-200 bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 py-2.5 sm:px-4">
+                <div className="flex min-w-0 items-center gap-2">
+                  <WhatsAppIcon className="size-4 shrink-0 text-emerald-700" />
+                  <div>
+                    <h2 className="text-sm font-bold text-zinc-900">WhatsApp</h2>
+                    <p className={`mt-0.5 text-xs ${waStatus === "connected" ? "text-emerald-700" : "text-zinc-600"}`}>
+                      {waStatus === "connected" ? "Terhubung" : waStatus === "connecting" ? "Menghubungkan" : waStatus === "qrcode" ? "Menunggu pemindaian QR" : "Belum terhubung"}
+                    </p>
+                  </div>
+                </div>
+                {onOpenWhatsAppModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenWhatsAppModal}
+                    className="inline-flex min-h-10 cursor-pointer items-center rounded-lg px-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700"
+                  >
+                    Atur WhatsApp
+                  </button>
+                )}
+              </div>
+
+              <details className="group border-t border-zinc-100">
+                <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-700 sm:px-4 [&::-webkit-details-marker]:hidden">
+                  Pratinjau notifikasi
+                  <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-zinc-500 group-open:rotate-180" />
+                </summary>
+                <div className="space-y-2.5 px-3.5 pb-3.5 sm:px-4">
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-zinc-100 p-1" role="group" aria-label="Jenis notifikasi WhatsApp">
+                    {([
+                      { id: "nota_masuk", label: "Nota Masuk" },
+                      { id: "siap_ambil", label: "Siap Diambil" },
+                    ] as const).map((message) => (
+                      <button
+                        key={message.id}
+                        type="button"
+                        onClick={() => setPreviewMessageType(message.id)}
+                        aria-pressed={previewMessageType === message.id}
+                        className={`min-h-9 cursor-pointer rounded-md px-2.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 ${
+                          previewMessageType === message.id ? "bg-white text-zinc-900" : "text-zinc-600 hover:text-zinc-900"
+                        }`}
+                      >
+                        {message.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2 break-words rounded-lg bg-zinc-50 p-2.5 text-xs leading-relaxed text-zinc-800">
+                    {previewMessageType === "nota_masuk" ? (
+                      <>
+                        <p>
+                          Halo Kak <strong>Sarah Wijaya</strong>! 👋 Terima kasih telah mempercayakan pakaian Anda di <strong>{displayOutletName}</strong>.
+                        </p>
+                        <p className="text-zinc-600">
+                          Pesanan cucian Anda telah kami terima dengan rincian nota digital:
+                        </p>
+                        <div className="space-y-1 border-y border-zinc-100 py-2 text-xs tabular-nums">
+                          <div>📄 <strong>No. Nota:</strong> #ORD-20260925-001</div>
+                          <div>📅 <strong>Waktu Masuk:</strong> 25 Sep 2026, 14:15 WIB</div>
+                          <div>🧺 <strong>Paket:</strong> Cuci Kering Setrika (3.5 Kg)</div>
+                          <div>💵 <strong>Total Biaya:</strong> Rp 28.000</div>
+                          <div>💰 <strong>Status Bayar:</strong> <span className="text-emerald-700 font-bold">LUNAS (QRIS / Tunai)</span></div>
+                          <div>⏱️ <strong>Estimasi Selesai:</strong> Besok, 17:00 WIB</div>
+                        </div>
+                        <div className="pt-1.5 border-t border-zinc-100 text-xs text-zinc-600 space-y-0.5 leading-snug">
+                          <div>⏰ <strong>Jam Operasional:</strong> {openingHoursInline}</div>
+                          <div>📍 <strong>Lokasi:</strong> {displayAddress}</div>
+                          <div>📞 <strong>Telp/WA:</strong> {displayPhone}</div>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p>
+                          Halo Kak <strong>Sarah Wijaya</strong>! 👋
+                        </p>
+                        <p className="font-semibold text-emerald-800">
+                          Kabar gembira, cucian Anda di <strong>{displayOutletName}</strong> sudah SELESAI & SIAP DIAMBIL 🧺✨
+                        </p>
+                        <div className="space-y-1 border-y border-zinc-100 py-2 text-xs tabular-nums">
+                          <div>📄 <strong>No. Nota:</strong> #ORD-20260925-001</div>
+                          <div>🧺 <strong>Paket:</strong> Cuci Kering Setrika (3.5 Kg) - Bersih & Rapi</div>
+                          <div>💰 <strong>Status:</strong> <span className="text-emerald-700 font-bold">LUNAS</span></div>
+                        </div>
+                        <div className="pt-1.5 border-t border-zinc-100 text-xs text-zinc-600 space-y-0.5 leading-snug">
+                          <div>📍 <strong>Alamat Ambil:</strong> {displayAddress}</div>
+                          <div>⏰ <strong>Jam Operasional:</strong> {openingHoursInline}</div>
+                          <div>📞 <strong>Kontak Toko:</strong> {displayPhone}</div>
+                        </div>
+                      </>
+                    )}
+
+                    {/* Bubble Timestamp & Status */}
+                    <div className="flex items-center justify-end gap-1 text-[11px] text-zinc-500 font-mono pt-1">
+                      <span>14:20</span>
+                      <CheckCheck className="w-3.5 h-3.5 text-sky-500" />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyPreviewText}
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+                  >
+                    {copiedPreview ? <Check aria-hidden="true" className="size-4 text-emerald-700" /> : <Copy aria-hidden="true" className="size-4" />}
+                    <span aria-live="polite">{copiedPreview ? "Teks disalin" : "Salin format pesan"}</span>
+                  </button>
+                </div>
+              </details>
+            </section>
           </div>
         </div>
-
-        {/* Edit Profile Modal */}
-        <EditProfileModal
-          isOpen={isEditProfileOpen}
-          onClose={() => setIsEditProfileOpen(false)}
-          currentUser={currentUser ? { ...currentUser, name: ownerName } : null}
-          onUpdateProfile={async (data) => {
-            if (!currentUser || !onUpdateUser) return false;
-            const ok = await onUpdateUser(currentUser.id, data);
-            if (ok) {
-              setOwnerName(data.name);
-            }
-            return ok;
-          }}
-        />
-      </div>
-      )} {/* end settingsTab === "profil" */}
+      )}
 
       {/* === TAB: MASTER LAYANAN === */}
       {settingsTab === "layanan" && (
@@ -616,18 +534,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <PremiumFeatureLock
             feature="employee_management"
             isLocked={isStaffLocked}
+            isComingSoon={premiumComingSoon}
             onLearnMore={learnMoreSubscription}
           >
-            <div className="space-y-5">
-              {/* Card Toggle Fitur Shift Kasir & Rekonsiliasi Laci */}
-              <div className="bg-white rounded-xl border border-zinc-200/90 shadow-2xs p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-zinc-100 pb-3.5 gap-3">
+            <div className="space-y-3">
+              {/* Pengaturan Shift Kasir */}
+              <div className="space-y-2.5 rounded-xl border border-zinc-200 bg-white p-3.5 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100 shadow-2xs shrink-0">
                       <Calculator className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <h3 className="font-bold text-zinc-900 text-sm">Fitur Shift Kerja Kasir</h3>
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -659,13 +578,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   </button>
                 </div>
 
-                <div className="p-3.5 rounded-lg bg-zinc-50 border border-zinc-200/70 text-xs text-zinc-600 space-y-1.5">
-                  <p className="leading-relaxed">
-                    {enableShift
-                      ? "✅ Saat fitur shift AKTIF: Tombol Buka/Tutup Shift muncul di bilah navigasi atas dan dashboard kasir. Kasir wajib menginput modal awal kas laci sebelum melayani order, serta menghitung uang fisik saat menutup shift."
-                      : "ℹ️ Saat fitur shift NONAKTIF: Kasir dapat langsung menerima dan memproses transaksi cucian kapan saja tanpa harus membuka atau menutup kas laci."}
-                  </p>
-                </div>
+                <p className="border-t border-zinc-100 pt-2 text-xs leading-relaxed text-zinc-600">
+                  {enableShift
+                    ? "Kasir mencatat modal awal sebelum menerima order dan menghitung uang fisik saat menutup shift."
+                    : "Kasir dapat memproses order tanpa membuka atau menutup shift."}
+                </p>
               </div>
 
               {/* Komponen Manajemen Akun Staf Cabang */}
@@ -685,6 +602,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <PremiumFeatureLock
           feature="thermal_printer"
           isLocked={isPrinterLocked}
+          isComingSoon={premiumComingSoon}
           onLearnMore={learnMoreSubscription}
         >
           <ThermalPrinterSettingsSection
@@ -701,6 +619,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           onSelectBranch={onSelectBranch}
           currentTenant={resolvedTenant || tenant}
           isLocked={isBranchLocked}
+          isComingSoon={premiumComingSoon}
           onLearnMore={learnMoreSubscription}
         />
       )}

@@ -9,7 +9,8 @@ import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
 import { issueSession, normalizeSingleOrigin, revokeSession, validRequestOrigin } from "./services/sessions";
-import { today } from "./utils/date";
+import { daysRemaining as daysRemainingWib, today, toDateOnly } from "./utils/date";
+import { parseOpeningHours } from "./utils/openingHours";
 import {
   auditOrder, cashEntriesByOrder, collectOrderPayment, correctOrderCash, financialReason,
   insertOrderReceipt, lockOrder, OrderError, orderCashInTransaction, orderCashState,
@@ -18,7 +19,7 @@ import {
 } from "./services/orderCash";
 import { orderDetails, priceOrder } from "./services/orderPricing";
 import { secureHeaders } from "hono/secure-headers";
-import { config } from "./config";
+import { config, isPremiumComingSoon } from "./config";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { db, initPostgresTables } from "./db/index";
@@ -31,6 +32,7 @@ import {
   expenses,
   services,
   shifts,
+  orderCashEntries,
   orderFinancialAudit,
   waLogs,
   marketingProfiles,
@@ -40,7 +42,7 @@ import {
   referralCodeTenants,
   referralEvents,
 } from "./db/schema";
-import { eq, desc, and, gte, lte, like, sql } from "drizzle-orm";
+import { eq, asc, desc, and, gte, lte, like, sql, inArray } from "drizzle-orm";
 import whatsappRoutes from "./routes/whatsapp";
 import referralRoutes from "./routes/referralCodes";
 import marketingRoutes from "./routes/marketing";
@@ -62,13 +64,40 @@ import { signToken, authMiddleware, getUser, invalidateTenantAuthCache } from ".
 import { requireRole, requireTenantAccess } from "./middleware/rbac";
 import { rateLimit } from "./middleware/rateLimit";
 
-import { staffInput, createBranchStaff } from "./services/staff";
+import { staffInput, createBranchStaff, isBranchOwnedByUser } from "./services/staff";
 import { branchInput, createOwnerBranch } from "./services/branches";
 
 function routeParam(c: Context, name: string): string {
   const value = c.req.param(name);
   if (!value) throw new HTTPException(400, { message: "Parameter route diperlukan" });
   return value;
+}
+
+async function canAccessTenant(
+  user: { userId: string; role: string; tenantId: string | null },
+  tenantId: string
+): Promise<boolean> {
+  if (user.role === "superadmin") return true;
+  if (tenantId === "all") return false;
+  if (user.tenantId === tenantId) return true;
+  if (user.role === "tenant_owner") return isBranchOwnedByUser(tenantId, user.userId);
+  return false;
+}
+
+async function resolveReadableTenantId(
+  user: { userId: string; role: string; tenantId: string | null },
+  requestedTenantId?: string
+): Promise<{ tenantId: string | null; denied?: boolean }> {
+  if (user.role === "superadmin") {
+    return { tenantId: requestedTenantId && requestedTenantId !== "all" ? requestedTenantId : null };
+  }
+  if (requestedTenantId && requestedTenantId !== "all" && requestedTenantId !== user.tenantId) {
+    if (user.role === "tenant_owner" && (await isBranchOwnedByUser(requestedTenantId, user.userId))) {
+      return { tenantId: requestedTenantId };
+    }
+    return { tenantId: null, denied: true };
+  }
+  return { tenantId: user.tenantId };
 }
 const app = new Hono();
 app.use("*", secureHeaders());
@@ -105,7 +134,12 @@ let initialization: Promise<void> | undefined;
 export function initializeApplication(restoreWhatsApp = true) {
   initialization ??= initPostgresTables().then(async () => {
     initialized = true;
-    if (restoreWhatsApp && !localMaintenanceActive()) await autoRestoreSavedSessions();
+    // Restore Baileys sessions in the background so server startup never stalls on WA sockets.
+    if (restoreWhatsApp && !localMaintenanceActive()) {
+      void autoRestoreSavedSessions().catch((err) => {
+        console.error("[Init] autoRestoreSavedSessions failed:", err);
+      });
+    }
   });
   return initialization;
 }
@@ -204,15 +238,17 @@ app.get("/api/track/:invoiceNo", async (c) => {
           estimatedCompletionAt: order.estimatedCompletionAt,
           completedAt: order.completedAt,
         },
-        outlet: {
-          outletName: tenant?.outletName || "Laundry Cleanique",
-          phone: tenant?.phone || "",
-          address: tenant?.address || "",
-          operatingHours: {
-            weekdays: "Senin - Jumat : 08.00 - 16.00",
-            saturday: "Sabtu : 08.00 - 13.00",
-            sunday: "Minggu / Tanggal Merah : Tutup",
-          },
+        outlet: (() => {
+          const hours = parseOpeningHours(tenant?.openingHours);
+          return {
+            outletName: tenant?.outletName || "Laundry Cleanique",
+            phone: tenant?.phone || "",
+            address: tenant?.address || "",
+            operatingHours: {
+              weekdays: hours.weekdays,
+              saturday: hours.saturday,
+              sunday: hours.sunday,
+            },
           paymentMethods: {
             qrisInfo: tenant?.qrisInfo || null,
             bankName: tenant?.bankName || null,
@@ -222,7 +258,8 @@ app.get("/api/track/:invoiceNo", async (c) => {
             ewalletNumber: tenant?.ewalletNumber || null,
             ewalletAccountName: tenant?.ewalletAccountName || null,
           },
-        },
+        };
+        })(),
         customer: {
           name: customer?.name || "Pelanggan",
           maskedPhone,
@@ -234,7 +271,19 @@ app.get("/api/track/:invoiceNo", async (c) => {
   }
 });
 
-// 3. Master Services CRUD per Tenant (DEFAULT_PRESET_SERVICES imported from ./constants/services)
+// 3. Master Services CRUD per Tenant (Single Source of Truth: tabel `services` per cabang)
+function mapCatalogService(service: typeof services.$inferSelect) {
+  return {
+    id: service.id,
+    name: service.name,
+    unit: service.unit,
+    price: service.pricePerUnit,
+    pricePerUnit: service.pricePerUnit,
+    minOrder: service.minOrder,
+    durationHours: service.durationHours,
+    status: service.status,
+  };
+}
 
 app.get("/api/services", authMiddleware, async (c) => {
   try {
@@ -248,10 +297,15 @@ app.get("/api/services", authMiddleware, async (c) => {
         return c.json({ success: true, data: allServices });
       }
       targetTenantId = requestedTenantId;
+    } else if (user.role === "tenant_owner" && requestedTenantId && requestedTenantId !== "all") {
+      if (!(await isBranchOwnedByUser(requestedTenantId, user.userId))) {
+        return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
+      }
+      targetTenantId = requestedTenantId;
     }
 
     if (!targetTenantId) {
-      targetTenantId = "tenant-01";
+      return c.json({ success: false, message: "Cabang tidak ditemukan" }, 400);
     }
 
     let existingServices = await db
@@ -259,22 +313,35 @@ app.get("/api/services", authMiddleware, async (c) => {
       .from(services)
       .where(eq(services.tenantId, targetTenantId));
 
-    // Auto-seed default services for tenant if none exist yet
+    // Auto-seed default services for tenant if none exist yet (serialized per tenant)
     if (existingServices.length === 0) {
-      for (const def of DEFAULT_PRESET_SERVICES) {
-        await db.insert(services).values({
-          id: `srv-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-          tenantId: targetTenantId,
-          name: def.name,
-          unit: def.unit,
-          pricePerUnit: def.pricePerUnit,
-          minOrder: def.minOrder,
-          durationHours: def.durationHours,
-          status: "active",
-          createdAt: new Date().toISOString(),
-        });
+      const [branch] = await db.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, targetTenantId));
+      if (!branch) {
+        return c.json({ success: true, data: [] });
       }
-      existingServices = await db.select().from(services).where(eq(services.tenantId, targetTenantId));
+      const nowIso = new Date().toISOString();
+      existingServices = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`services-seed:${targetTenantId}`}))`);
+        const current = await tx.select().from(services).where(eq(services.tenantId, targetTenantId));
+        if (current.length > 0) return current;
+        await tx
+          .insert(services)
+          .values(
+            DEFAULT_PRESET_SERVICES.map((def, idx) => ({
+              id: `srv-${targetTenantId}-${idx + 1}-${crypto.randomUUID().slice(0, 6)}`,
+              tenantId: targetTenantId,
+              name: def.name,
+              unit: def.unit,
+              pricePerUnit: def.pricePerUnit,
+              minOrder: def.minOrder,
+              durationHours: def.durationHours,
+              status: "active",
+              createdAt: nowIso,
+            })),
+          )
+          .onConflictDoNothing();
+        return tx.select().from(services).where(eq(services.tenantId, targetTenantId));
+      });
     }
 
     return c.json({ success: true, data: existingServices });
@@ -288,21 +355,44 @@ app.post("/api/services", authMiddleware, requireRole(["superadmin", "tenant_own
     const user = getUser(c);
     const body = await c.req.json();
     const { name, unit, pricePerUnit, minOrder, durationHours, status } = body;
-    const targetTenantId = user.role === "superadmin" && body.tenantId ? body.tenantId : user.tenantId;
+    const targetTenantId =
+      user.role === "superadmin" && body.tenantId
+        ? String(body.tenantId)
+        : user.role === "tenant_owner" && body.tenantId
+          ? String(body.tenantId)
+          : user.tenantId;
 
-    if (!targetTenantId || !name || pricePerUnit === undefined) {
-      return c.json({ success: false, message: "Tenant, Nama Layanan, dan Tarif wajib diisi" }, 400);
+    if (!targetTenantId || targetTenantId === "all") {
+      return c.json({ success: false, message: "Pilih cabang yang valid sebelum menambah layanan" }, 400);
+    }
+    if (user.role === "tenant_owner" && !(await isBranchOwnedByUser(targetTenantId, user.userId))) {
+      return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
+    }
+    const [branch] = await db.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, targetTenantId));
+    if (!branch) {
+      return c.json({ success: false, message: "Cabang tidak ditemukan" }, 404);
+    }
+
+    const cleanName = typeof name === "string" ? name.trim() : "";
+    const parsedPrice = Number(pricePerUnit);
+    const parsedMinOrder = minOrder !== undefined ? Number(minOrder) : 1;
+    const parsedDuration = durationHours !== undefined ? Number(durationHours) : 48;
+    if (!cleanName || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      return c.json({ success: false, message: "Nama layanan dan tarif valid wajib diisi" }, 400);
+    }
+    if (!Number.isFinite(parsedMinOrder) || parsedMinOrder < 0.1 || !Number.isFinite(parsedDuration) || parsedDuration < 1) {
+      return c.json({ success: false, message: "Minimum order (>= 0.1) dan durasi SLA (>= 1 jam) harus valid" }, 400);
     }
 
     const newService = {
-      id: `srv-${Date.now()}`,
+      id: `srv-${crypto.randomUUID().slice(0, 12)}`,
       tenantId: targetTenantId,
-      name: String(name).trim(),
-      unit: unit || "kg",
-      pricePerUnit: Number(pricePerUnit) || 0,
-      minOrder: Number(minOrder) || 1,
-      durationHours: Number(durationHours) || 48,
-      status: status || "active",
+      name: cleanName,
+      unit: typeof unit === "string" && unit.trim() ? unit.trim() : "kg",
+      pricePerUnit: Math.round(parsedPrice),
+      minOrder: parsedMinOrder,
+      durationHours: Math.round(parsedDuration),
+      status: status === "inactive" ? "inactive" : "active",
       createdAt: new Date().toISOString(),
     };
 
@@ -321,20 +411,38 @@ app.put("/api/services/:id", authMiddleware, requireRole(["superadmin", "tenant_
     if (!existing) {
       return c.json({ success: false, message: "Layanan tidak ditemukan" }, 404);
     }
-    if (user.role !== "superadmin" && existing.tenantId !== user.tenantId) {
+    if (user.role !== "superadmin" && !(await isBranchOwnedByUser(existing.tenantId, user.userId))) {
       return c.json({ success: false, message: "Akses ditolak: Layanan bukan milik outlet Anda" }, 403);
     }
 
     const body = await c.req.json();
-    const updateData: any = {};
-    if (body.name !== undefined) updateData.name = String(body.name).trim();
-    if (body.unit !== undefined) updateData.unit = body.unit;
-    if (body.pricePerUnit !== undefined) updateData.pricePerUnit = Number(body.pricePerUnit) || 0;
-    if (body.minOrder !== undefined) updateData.minOrder = Number(body.minOrder) || 1;
-    if (body.durationHours !== undefined) updateData.durationHours = Number(body.durationHours) || 48;
-    if (body.status !== undefined) updateData.status = body.status;
+    const updateData: Record<string, any> = {};
+    if (body.name !== undefined) {
+      const cleanName = String(body.name).trim();
+      if (!cleanName) return c.json({ success: false, message: "Nama layanan tidak boleh kosong" }, 400);
+      updateData.name = cleanName;
+    }
+    if (body.unit !== undefined) updateData.unit = String(body.unit).trim() || existing.unit;
+    if (body.pricePerUnit !== undefined) {
+      const p = Number(body.pricePerUnit);
+      if (!Number.isFinite(p) || p < 0) return c.json({ success: false, message: "Tarif layanan tidak valid" }, 400);
+      updateData.pricePerUnit = Math.round(p);
+    }
+    if (body.minOrder !== undefined) {
+      const m = Number(body.minOrder);
+      if (!Number.isFinite(m) || m < 0.1) return c.json({ success: false, message: "Minimum order harus >= 0.1" }, 400);
+      updateData.minOrder = m;
+    }
+    if (body.durationHours !== undefined) {
+      const d = Number(body.durationHours);
+      if (!Number.isFinite(d) || d < 1) return c.json({ success: false, message: "Durasi SLA minimal 1 jam" }, 400);
+      updateData.durationHours = Math.round(d);
+    }
+    if (body.status !== undefined) updateData.status = body.status === "inactive" ? "inactive" : "active";
 
-    await db.update(services).set(updateData).where(eq(services.id, id));
+    if (Object.keys(updateData).length > 0) {
+      await db.update(services).set(updateData).where(eq(services.id, id));
+    }
     return c.json({ success: true, message: "Layanan berhasil diperbarui" });
   } catch (error: any) {
     return c.json({ success: false, message: error.message }, 500);
@@ -349,7 +457,7 @@ app.delete("/api/services/:id", authMiddleware, requireRole(["superadmin", "tena
     if (!existing) {
       return c.json({ success: false, message: "Layanan tidak ditemukan" }, 404);
     }
-    if (user.role !== "superadmin" && existing.tenantId !== user.tenantId) {
+    if (user.role !== "superadmin" && !(await isBranchOwnedByUser(existing.tenantId, user.userId))) {
       return c.json({ success: false, message: "Akses ditolak: Layanan bukan milik outlet Anda" }, 403);
     }
 
@@ -364,47 +472,38 @@ app.delete("/api/services/:id", authMiddleware, requireRole(["superadmin", "tena
 app.get("/api/tenants", authMiddleware, requireRole(["superadmin"]), async (c) => {
   try {
     const allTenants = await db.select().from(tenants);
+    const tenantIds = allTenants.map((t) => t.id);
     const allUsers = await db.select().from(users);
-    const allOrders = await db.select().from(orders);
-
-    const DEFAULT_TENANT_SERVICES = [
-      { id: "srv-1", name: "Cuci Komplit Reguler", unit: "kg", price: 8000 },
-      { id: "srv-2", name: "Cuci Setrika Express", unit: "kg", price: 12000 },
-      { id: "srv-3", name: "Setrika Saja", unit: "kg", price: 6000 },
-      { id: "srv-4", name: "Bedcover King", unit: "pcs", price: 35000 },
-      { id: "srv-5", name: "Bedcover Single", unit: "pcs", price: 25000 },
-      { id: "srv-6", name: "Cuci Sepatu", unit: "pasang", price: 25000 },
-      { id: "srv-7", name: "Cuci Karpet", unit: "meter", price: 15000 },
-      { id: "srv-8", name: "Cuci Selimut", unit: "pcs", price: 20000 },
-    ];
+    const allServices = tenantIds.length ? await db.select().from(services).where(inArray(services.tenantId, tenantIds)) : [];
+    const orderStats = tenantIds.length
+      ? await db
+          .select({
+            tenantId: orders.tenantId,
+            totalOrders: sql<number>`count(*)::int`,
+            totalOmset: sql<number>`coalesce(sum(case when ${orders.paymentStatus} = 'paid' then ${orders.totalAmount} else 0 end), 0)::bigint`,
+          })
+          .from(orders)
+          .groupBy(orders.tenantId)
+      : [];
+    const statsByTenant = new Map(orderStats.map((s) => [s.tenantId, s]));
+    const servicesByTenant = new Map<string, ReturnType<typeof mapCatalogService>[]>();
+    for (const s of allServices) {
+      const list = servicesByTenant.get(s.tenantId) || [];
+      list.push(mapCatalogService(s));
+      servicesByTenant.set(s.tenantId, list);
+    }
 
     const enriched = allTenants.map((tenant) => {
       const owner = allUsers.find((u) => u.id === tenant.userId);
-      const tenantOrders = allOrders.filter((o) => o.tenantId === tenant.id);
-      const totalOmset = tenantOrders
-        .filter((o) => o.paymentStatus === "paid")
-        .reduce((sum, o) => sum + o.totalAmount, 0);
-
-      let parsedServices = DEFAULT_TENANT_SERVICES;
-      if (tenant.services) {
-        try {
-          const parsed = typeof tenant.services === "string" ? JSON.parse(tenant.services) : tenant.services;
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            parsedServices = parsed;
-          }
-        } catch {
-          parsedServices = DEFAULT_TENANT_SERVICES;
-        }
-      }
-
+      const tStats = statsByTenant.get(tenant.id);
       return {
         ...tenant,
-        services: parsedServices,
+        services: servicesByTenant.get(tenant.id) || [],
         owner: owner
           ? { id: owner.id, name: owner.name, email: owner.email, role: owner.role }
           : null,
-        totalOrders: tenantOrders.length,
-        totalOmset,
+        totalOrders: Number(tStats?.totalOrders || 0),
+        totalOmset: Number(tStats?.totalOmset || 0),
       };
     });
 
@@ -450,41 +549,23 @@ app.get("/api/tenants/:id", authMiddleware, async (c) => {
       return c.json({ success: false, message: "Tenant tidak ditemukan" }, 404);
     }
 
-    if (user.role !== "superadmin" && user.tenantId !== id && tenant.userId !== user.userId) {
+    if (!(await canAccessTenant(user, id))) {
       return c.json({ success: false, message: "Akses ditolak: Anda hanya dapat melihat data outlet Anda sendiri" }, 403);
     }
 
-    const allUsers = await db.select().from(users).where(eq(users.id, tenant.userId || ""));
-    const owner = allUsers[0];
-
-    const DEFAULT_TENANT_SERVICES = [
-      { id: "srv-1", name: "Cuci Komplit Reguler", unit: "kg", price: 8000 },
-      { id: "srv-2", name: "Cuci Setrika Express", unit: "kg", price: 12000 },
-      { id: "srv-3", name: "Setrika Saja", unit: "kg", price: 6000 },
-      { id: "srv-4", name: "Bedcover King", unit: "pcs", price: 35000 },
-      { id: "srv-5", name: "Bedcover Single", unit: "pcs", price: 25000 },
-      { id: "srv-6", name: "Cuci Sepatu", unit: "pasang", price: 25000 },
-      { id: "srv-7", name: "Cuci Karpet", unit: "meter", price: 15000 },
-      { id: "srv-8", name: "Cuci Selimut", unit: "pcs", price: 20000 },
-    ];
-
-    let parsedServices = DEFAULT_TENANT_SERVICES;
-    if (tenant.services) {
-      try {
-        const parsed = typeof tenant.services === "string" ? JSON.parse(tenant.services) : tenant.services;
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          parsedServices = parsed;
-        }
-      } catch {
-        parsedServices = DEFAULT_TENANT_SERVICES;
-      }
-    }
+    const [owner] = tenant.userId
+      ? await db
+          .select({ id: users.id, name: users.name, email: users.email, role: users.role })
+          .from(users)
+          .where(eq(users.id, tenant.userId))
+      : [];
+    const catalogServices = await db.select().from(services).where(eq(services.tenantId, tenant.id));
 
     return c.json({
       success: true,
       data: {
         ...tenant,
-        services: parsedServices,
+        services: catalogServices.map(mapCatalogService),
         owner: owner
           ? { id: owner.id, name: owner.name, email: owner.email, role: owner.role }
           : null,
@@ -499,13 +580,29 @@ app.post("/api/tenants", authMiddleware, requireRole(["superadmin"]), async (c) 
   try {
     const body = await c.req.json();
     const {
-      ownerName, ownerEmail, password, outletName, phone, address, services,
-      city, bankName, bankAccountNumber, bankAccountName, qrisInfo, openingHours
+      bankName, bankAccountNumber, bankAccountName, qrisInfo, openingHours,
+      ewalletName, ewalletNumber, ewalletAccountName,
     } = body;
 
     const parsed = z.object({ ownerName:z.string().trim().min(1).max(120),ownerEmail:z.email().max(254),password:z.string().min(10).max(128),outletName:z.string().trim().min(1).max(120),phone:z.string().min(6).max(30),address:z.string().max(500),city:z.string().trim().min(1).max(120) }).safeParse(body);
     if(!parsed.success)return c.json({success:false,message:"Data outlet harus lengkap; sandi minimal 10 karakter dan kota wajib diisi"},400);
     const result=await registerNewTenant({ ...parsed.data,ownerName:parsed.data.ownerName,email:parsed.data.ownerEmail });
+    if (result.success && result.data?.tenantId) {
+      const extraFields: Record<string, string | null> = {};
+      if (bankName) extraFields.bankName = String(bankName);
+      if (bankAccountNumber) extraFields.bankAccountNumber = String(bankAccountNumber);
+      if (bankAccountName) extraFields.bankAccountName = String(bankAccountName);
+      if (qrisInfo) extraFields.qrisInfo = String(qrisInfo);
+      if (ewalletName) extraFields.ewalletName = String(ewalletName);
+      if (ewalletNumber) extraFields.ewalletNumber = String(ewalletNumber);
+      if (ewalletAccountName) extraFields.ewalletAccountName = String(ewalletAccountName);
+      if (openingHours) {
+        extraFields.openingHours = typeof openingHours === "string" ? openingHours : JSON.stringify(openingHours);
+      }
+      if (Object.keys(extraFields).length > 0) {
+        await db.update(tenants).set(extraFields).where(eq(tenants.id, result.data.tenantId));
+      }
+    }
     return c.json(result,result.success?201:409);
 
   } catch (error: any) {
@@ -527,7 +624,7 @@ app.put("/api/tenants/:id", authMiddleware, requireRole(["superadmin", "tenant_o
 
     const body = await c.req.json();
     const {
-      outletName, phone, address, status, subscriptionUntil, services, ownerName, enableCashierShift,
+      outletName, phone, address, status, subscriptionUntil, ownerName, enableCashierShift,
       city, bankName, bankAccountNumber, bankAccountName, qrisInfo, openingHours,
       ewalletName, ewalletNumber, ewalletAccountName
     } = body;
@@ -537,9 +634,6 @@ app.put("/api/tenants/:id", authMiddleware, requireRole(["superadmin", "tenant_o
     if (phone !== undefined) updateData.phone = phone;
     if (address !== undefined) updateData.address = address;
     if (city !== undefined) updateData.city = city || null;
-    if (services !== undefined) {
-      updateData.services = typeof services === "string" ? services : JSON.stringify(services);
-    }
     if (enableCashierShift !== undefined) {
       updateData.enableCashierShift = String(enableCashierShift);
     }
@@ -619,6 +713,48 @@ app.delete("/api/tenants/:id", authMiddleware, requireRole(["superadmin"]), asyn
   }
 });
 
+async function resolveUserEntitlementState(
+  foundUser: typeof users.$inferSelect,
+  userTenant: typeof tenants.$inferSelect | null | undefined,
+) {
+  let branchOwner: typeof users.$inferSelect | null = null;
+  if (foundUser.role === "staff" && userTenant?.userId) {
+    branchOwner = (await db.select().from(users).where(eq(users.id, userTenant.userId)))[0] ?? null;
+  }
+  const ownerAccount =
+    foundUser.role === "tenant_owner" ? foundUser : foundUser.role === "staff" ? branchOwner : null;
+  const subDate = ownerAccount?.subscriptionUntil || foundUser.subscriptionUntil || userTenant?.subscriptionUntil || null;
+  const isTrial = ownerAccount ? ownerAccount.isTrial === "true" : userTenant?.isTrial === "true";
+
+  let isExpired = false;
+  let daysRemaining = 0;
+  if (foundUser.role !== "superadmin" && foundUser.role !== "marketing") {
+    if (subDate && /^\d{4}-\d{2}-\d{2}$/.test(subDate)) {
+      isExpired = subDate < today();
+      daysRemaining = daysRemainingWib(subDate);
+    } else {
+      isExpired = true;
+    }
+  } else if (subDate && /^\d{4}-\d{2}-\d{2}$/.test(subDate)) {
+    isExpired = subDate < today();
+    daysRemaining = daysRemainingWib(subDate);
+  }
+
+  const tier = isExpired
+    ? "free"
+    : ownerAccount?.tier || foundUser.tier || userTenant?.tier || "pro";
+
+  return {
+    branchOwner,
+    subscriptionUntil: subDate,
+    isTrial,
+    isExpired,
+    daysRemaining,
+    tier,
+    premiumComingSoon: isPremiumComingSoon(),
+  };
+}
+
 // Authentication & Login (Validasi Status Aktif & Langganan Offline)
 app.post("/api/auth/login", bodyLimit({ maxSize: 16384 }), rateLimit({ max: 10, windowMs: 900000 }), async (c) => {
   if (!validRequestOrigin(c)) return c.json({ success: false, message: "Origin tidak diizinkan" }, 403);
@@ -643,17 +779,26 @@ app.post("/api/auth/login", bodyLimit({ maxSize: 16384 }), rateLimit({ max: 10, 
       userTenant = (await db.select().from(tenants).where(eq(tenants.userId, foundUser.id)))[0];
     }
 
+    if (foundUser.role === "tenant_owner" && (userTenant?.archivedAt || userTenant?.suspendedAt || userTenant?.status !== "active")) {
+      const candidates = await db.select().from(tenants).where(eq(tenants.userId, foundUser.id));
+      userTenant = candidates.find(branch => branch.status === "active" && !branch.archivedAt && !branch.suspendedAt) || userTenant;
+    }
+
+    const entitlement = await resolveUserEntitlementState(foundUser, userTenant);
+
     const userSummary = {
       id: foundUser.id,
       name: foundUser.name,
       email: foundUser.email,
       role: foundUser.role,
       status: foundUser.status || "active",
-      subscriptionUntil: foundUser.subscriptionUntil || userTenant?.subscriptionUntil || null,
+      subscriptionUntil: entitlement.subscriptionUntil,
+      isTrial: entitlement.isTrial,
       tenantId: userTenant ? userTenant.id : foundUser.tenantId || null,
       tenantName: userTenant ? userTenant.outletName : null,
       tutorialCompleted: foundUser.tutorialCompleted === "true",
       metadata: foundUser.metadata || null,
+      premiumComingSoon: entitlement.premiumComingSoon,
     };
 
     if (foundUser.status !== "active" || foundUser.archivedAt || foundUser.suspendedAt) {
@@ -665,13 +810,10 @@ app.post("/api/auth/login", bodyLimit({ maxSize: 16384 }), rateLimit({ max: 10, 
       }, 403);
     }
 
-    if (foundUser.role === "tenant_owner" && (userTenant?.archivedAt || userTenant?.suspendedAt || userTenant?.status !== "active")) {
-      const candidates=await db.select().from(tenants).where(eq(tenants.userId,foundUser.id));
-      userTenant=candidates.find(branch=>branch.status==="active" && !branch.archivedAt && !branch.suspendedAt) || userTenant;
-      userSummary.tenantId=userTenant?.id || null;userSummary.tenantName=userTenant?.outletName || null;
-    }
-    // Periksa status aktif tenant untuk staf
-    if (userTenant && (userTenant.status !== "active" || userTenant.archivedAt || userTenant.suspendedAt) && foundUser.role === "staff") {
+    if (
+      foundUser.role === "staff" &&
+      (!userTenant || userTenant.status !== "active" || userTenant.archivedAt || userTenant.suspendedAt || !entitlement.branchOwner || entitlement.branchOwner.status !== "active" || entitlement.branchOwner.archivedAt || entitlement.branchOwner.suspendedAt)
+    ) {
       return c.json({
         success: false,
         code: "ACCOUNT_SUSPENDED",
@@ -680,36 +822,20 @@ app.post("/api/auth/login", bodyLimit({ maxSize: 16384 }), rateLimit({ max: 10, 
       }, 403);
     }
 
-    // Periksa masa aktif langganan: jika user tidak punya tanggal sendiri (misal kasir), cek tanggal outlet
-    let isExpired = false;
-    if (foundUser.role !== "superadmin") {
-      let subDate = foundUser.subscriptionUntil;
-      if (!subDate && userTenant?.subscriptionUntil) {
-        subDate = userTenant.subscriptionUntil;
-      }
-      if (subDate) {
-        isExpired = !/^\d{4}-\d{2}-\d{2}$/.test(subDate) || subDate < today();
-      } else {
-        isExpired = true;
-      }
-    }
-
-    const determinedTier = isExpired
-      ? "free"
-      : ((foundUser as any).tier || (userTenant as any)?.tier || "pro");
-
     const enrichedUserSummary = {
       ...userSummary,
-      isExpired,
-      tier: determinedTier,
+      isExpired: entitlement.isExpired,
+      tier: entitlement.tier,
     };
 
-    if (isExpired && foundUser.role === "staff") return c.json({ success: false, code: "SUBSCRIPTION_EXPIRED", message: "Langganan berakhir; hubungi Owner untuk perpanjangan." }, 403);
+    if (entitlement.isExpired && foundUser.role === "staff") {
+      return c.json({ success: false, code: "SUBSCRIPTION_EXPIRED", message: "Langganan berakhir; hubungi Owner untuk perpanjangan." }, 403);
+    }
     await issueSession(c, foundUser.id);
 
     return c.json({
       success: true,
-      message: isExpired ? "Login berhasil (Akun Memerlukan Langganan Aktif)" : "Login berhasil",
+      message: entitlement.isExpired ? "Login berhasil (Akun Memerlukan Langganan Aktif)" : "Login berhasil",
       user: enrichedUserSummary,
     });
   } catch (error: any) {
@@ -738,26 +864,14 @@ async function currentSessionStatus(c: Context) {
       userTenant = (await db.select().from(tenants).where(eq(tenants.userId, foundUser.id)))[0];
     }
 
-    if(foundUser.role === "tenant_owner" && actor.userId === foundUser.id && actor.tenantId) {
-      const [activeBranch]=await db.select().from(tenants).where(and(eq(tenants.id,actor.tenantId),eq(tenants.userId,foundUser.id)));
-      if(activeBranch)userTenant=activeBranch;
-    }
-    let isExpired = false;
-    let daysRemaining = 0;
-    const subDate = foundUser.subscriptionUntil || userTenant?.subscriptionUntil;
-    if (subDate) {
-      isExpired = subDate < today();
-      daysRemaining = Math.ceil((Date.parse(subDate + "T00:00:00Z") - Date.parse(today() + "T00:00:00Z")) / 86400000);
-    } else if (foundUser.role !== "superadmin") {
-      isExpired = true;
+    if (foundUser.role === "tenant_owner" && actor.userId === foundUser.id && actor.tenantId) {
+      const [activeBranch] = await db.select().from(tenants).where(and(eq(tenants.id, actor.tenantId), eq(tenants.userId, foundUser.id)));
+      if (activeBranch) userTenant = activeBranch;
     }
 
+    const entitlement = await resolveUserEntitlementState(foundUser, userTenant);
     const isInactive =
-      foundUser.role !== "superadmin" && (foundUser.status === "inactive" || isExpired);
-
-    const determinedTier = isExpired
-      ? "free"
-      : ((foundUser as any).tier || (userTenant as any)?.tier || "pro");
+      foundUser.role !== "superadmin" && (foundUser.status === "inactive" || entitlement.isExpired);
 
     return c.json({
       success: true,
@@ -767,18 +881,20 @@ async function currentSessionStatus(c: Context) {
         email: foundUser.email,
         role: foundUser.role,
         status: foundUser.status || "active",
-        subscriptionUntil: subDate,
+        subscriptionUntil: entitlement.subscriptionUntil,
+        isTrial: entitlement.isTrial,
         tenantId: userTenant ? userTenant.id : null,
         tenantName: userTenant ? userTenant.outletName : null,
         tutorialCompleted: foundUser.tutorialCompleted === "true",
         metadata: foundUser.metadata || null,
-        tier: determinedTier,
-        isExpired,
+        tier: entitlement.tier,
+        isExpired: entitlement.isExpired,
+        premiumComingSoon: entitlement.premiumComingSoon,
       },
       statusInfo: {
         isInactive,
-        isExpired,
-        daysRemaining,
+        isExpired: entitlement.isExpired,
+        daysRemaining: entitlement.daysRemaining,
       },
     });
   } catch (error: any) {
@@ -796,19 +912,42 @@ app.post("/api/auth/logout", authMiddleware, async c => {
 // User Management (Super Admin)
 app.get("/api/users", authMiddleware, requireRole(["superadmin"]), async (c) => {
   try {
-    const allUsers = await db.select().from(users);
-    const allTenants = await db.select().from(tenants);
+    const [allUsers, allTenants] = await Promise.all([
+      db.select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+        status: users.status,
+        tier: users.tier,
+        isTrial: users.isTrial,
+        subscriptionUntil: users.subscriptionUntil,
+        createdAt: users.createdAt,
+        tenantId: users.tenantId,
+      }).from(users),
+      db.select({
+        id: tenants.id,
+        userId: tenants.userId,
+        outletName: tenants.outletName,
+      }).from(tenants),
+    ]);
+
+    const tenantById = new Map(allTenants.map((t) => [t.id, t]));
+    const tenantByUserId = new Map<string, (typeof allTenants)[number]>();
+    for (const t of allTenants) {
+      if (t.userId && !tenantByUserId.has(t.userId)) tenantByUserId.set(t.userId, t);
+    }
 
     const enrichedUsers = allUsers.map((u) => {
-      const userTenant = u.tenantId
-        ? allTenants.find((t) => t.id === u.tenantId)
-        : allTenants.find((t) => t.userId === u.id);
+      const userTenant = u.tenantId ? tenantById.get(u.tenantId) : tenantByUserId.get(u.id);
       return {
         id: u.id,
         name: u.name,
         email: u.email,
         role: u.role,
         status: u.status || "active",
+        tier: u.tier,
+        isTrial: u.isTrial === "true",
         subscriptionUntil: u.subscriptionUntil || null,
         createdAt: u.createdAt,
         tenantId: userTenant ? userTenant.id : u.tenantId || null,
@@ -881,12 +1020,14 @@ app.put("/api/users/:id", authMiddleware, async (c) => {
     const [existing]=await db.select().from(users).where(eq(users.id,id));
     if(!existing)return c.json({success:false,message:"Akun tidak ditemukan"},404);
     if(user.role==="superadmin" && ((role!==undefined && role!==existing.role) || (tenantId!==undefined && tenantId!==existing.tenantId) || (subscriptionUntil!==undefined && subscriptionUntil!==existing.subscriptionUntil)))return c.json({success:false,message:"Perubahan role/kepemilikan memerlukan review; masa aktif melalui billing"},409);
-    if(password!==undefined && password!=="" && (typeof password!=="string" || password.length<10 || password.length>128))return c.json({success:false,message:"Sandi minimal 10 karakter"},400);
+    const trimmedPassword = typeof password === "string" ? password.trim() : "";
+    if(password!==undefined && password!=="" && (typeof password!=="string" || trimmedPassword.length<10 || trimmedPassword.length>128))return c.json({success:false,message:"Sandi minimal 10 karakter dan maksimal 128 karakter"},400);
     const updatePayload: any = {};
     if (name !== undefined) updatePayload.name = name;
     if (email !== undefined) updatePayload.email = email;
-    if (password !== undefined && String(password).trim()) {
-      updatePayload.passwordHash = await Bun.password.hash(String(password).trim(), { algorithm: "bcrypt", cost: 12 });
+    if (password !== undefined && trimmedPassword) {
+      updatePayload.passwordHash = await Bun.password.hash(trimmedPassword, { algorithm: "bcrypt", cost: 12 });
+      updatePayload.authVersion = (existing.authVersion ?? 0) + 1;
     }
     if (tutorialCompleted !== undefined) {
       updatePayload.tutorialCompleted = tutorialCompleted === true || tutorialCompleted === "true" ? "true" : "false";
@@ -903,7 +1044,15 @@ app.put("/api/users/:id", authMiddleware, async (c) => {
       if (tenantId !== undefined) updatePayload.tenantId = tenantId;
     }
 
-    await db.update(users).set(updatePayload).where(eq(users.id, id));
+    if (Object.keys(updatePayload).length > 0) {
+      await db.update(users).set(updatePayload).where(eq(users.id, id));
+    }
+    if (updatePayload.passwordHash) {
+      await db.delete(authSessions).where(eq(authSessions.userId, id));
+      if (user.userId === id) {
+        await issueSession(c, id);
+      }
+    }
 
 
 
@@ -961,9 +1110,10 @@ app.post("/api/users/:id/reset-password", authMiddleware, async (c) => {
     const body = await c.req.json();
     const { newPassword } = body;
 
-    if (!newPassword || typeof newPassword !== "string" || newPassword.trim().length < 4) {
+    const trimmedNewPassword = typeof newPassword === "string" ? newPassword.trim() : "";
+    if (!trimmedNewPassword || trimmedNewPassword.length < 10 || trimmedNewPassword.length > 128) {
       return c.json(
-        { success: false, message: "Kata sandi baru minimal harus 10 karakter." },
+        { success: false, message: "Kata sandi baru minimal harus 10 karakter dan maksimal 128 karakter." },
         400
       );
     }
@@ -974,13 +1124,13 @@ app.post("/api/users/:id/reset-password", authMiddleware, async (c) => {
       return c.json({ success: false, message: "Pengguna tidak ditemukan." }, 404);
     }
 
-    // Jika bukan superadmin, hanya izinkan tenant_owner mereset password staf di cabangnya sendiri atau akun miliknya sendiri
+    // Jika bukan superadmin, hanya izinkan tenant_owner mereset password staf di cabang miliknya atau akun miliknya sendiri
     if (user.role !== "superadmin") {
       const isSelf = user.userId === id;
       const isOwnerOfStaff =
         user.role === "tenant_owner" &&
         targetUser.role === "staff" &&
-        targetUser.tenantId === user.tenantId;
+        (await isBranchOwnedByUser(targetUser.tenantId, user.userId));
 
       if (!isSelf && !isOwnerOfStaff) {
         return c.json(
@@ -990,11 +1140,14 @@ app.post("/api/users/:id/reset-password", authMiddleware, async (c) => {
       }
     }
 
-    const hashedPassword = await Bun.password.hash(newPassword.trim(), { algorithm: "bcrypt", cost: 12 });
-    await db
-      .update(users)
-      .set({ passwordHash: hashedPassword })
-      .where(eq(users.id, id));
+    const hashedPassword = await Bun.password.hash(trimmedNewPassword, { algorithm: "bcrypt", cost: 12 });
+    await db.transaction(async tx => {
+      await tx
+        .update(users)
+        .set({ passwordHash: hashedPassword, authVersion: (targetUser.authVersion ?? 0) + 1 })
+        .where(eq(users.id, id));
+      await tx.delete(authSessions).where(eq(authSessions.userId, id));
+    });
 
     return c.json({
       success: true,
@@ -1016,12 +1169,12 @@ app.use("/api/staff/*", authMiddleware, requireRole(["superadmin", "tenant_owner
   }
   await next();
 });
-app.get("/api/tenants/:id/staff", authMiddleware, async (c) => {
+app.get("/api/tenants/:id/staff", authMiddleware, requireRole(["superadmin", "tenant_owner"]), async (c) => {
   try {
     const user = getUser(c);
     const tenantId = routeParam(c, "id");
 
-    if (user.role !== "superadmin" && user.tenantId !== tenantId) {
+    if (user.role !== "superadmin" && !(await isBranchOwnedByUser(tenantId, user.userId))) {
       return c.json({ success: false, message: "Akses ditolak untuk data cabang ini" }, 403);
     }
 
@@ -1065,7 +1218,7 @@ app.delete("/api/staff/:id", authMiddleware, requireRole(["superadmin", "tenant_
     if (target.role !== "staff") {
       return c.json({ success: false, message: "Hanya akun staf kasir yang dapat dihapus dari menu ini" }, 400);
     }
-    if (user.role !== "superadmin" && target.tenantId !== user.tenantId) {
+    if (user.role !== "superadmin" && !(await isBranchOwnedByUser(target.tenantId, user.userId))) {
       return c.json({ success: false, message: "Akses ditolak: Staf bukan milik outlet Anda" }, 403);
     }
 
@@ -1085,7 +1238,7 @@ app.put("/api/staff/:id", authMiddleware, requireRole(["superadmin", "tenant_own
     if (target.role !== "staff") {
       return c.json({ success: false, message: "Hanya akun staf kasir yang dapat diedit dari menu ini" }, 400);
     }
-    if (user.role !== "superadmin" && target.tenantId !== user.tenantId) {
+    if (user.role !== "superadmin" && !(await isBranchOwnedByUser(target.tenantId, user.userId))) {
       return c.json({ success: false, message: "Akses ditolak: Staf bukan milik outlet Anda" }, 403);
     }
 
@@ -1093,9 +1246,18 @@ app.put("/api/staff/:id", authMiddleware, requireRole(["superadmin", "tenant_own
     const { name, email, status, password } = body;
     const updatePayload: any = {};
 
-    if (name !== undefined) updatePayload.name = String(name).trim();
+    if (name !== undefined) {
+      const cleanName = String(name).trim();
+      if (!cleanName || cleanName.length > 120) {
+        return c.json({ success: false, message: "Nama staf tidak valid" }, 400);
+      }
+      updatePayload.name = cleanName;
+    }
     if (email !== undefined) {
       const cleanEmail = String(email).trim().toLowerCase();
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 254) {
+        return c.json({ success: false, message: "Format email staf tidak valid" }, 400);
+      }
       if (cleanEmail !== target.email) {
         const duplicate = (await db.select().from(users).where(eq(users.email, cleanEmail)))[0];
         if (duplicate) {
@@ -1104,17 +1266,31 @@ app.put("/api/staff/:id", authMiddleware, requireRole(["superadmin", "tenant_own
       }
       updatePayload.email = cleanEmail;
     }
-    if (status !== undefined) {
-      updatePayload.status = status === "active" ? "active" : "inactive";
+    const trimmedPassword = typeof password === "string" ? password.trim() : "";
+    if (password !== undefined && password !== "") {
+      if (typeof password !== "string" || trimmedPassword.length < 10 || trimmedPassword.length > 128) {
+        return c.json({ success: false, message: "Kata sandi staf minimal 10 karakter dan maksimal 128 karakter" }, 400);
+      }
+      updatePayload.passwordHash = await Bun.password.hash(trimmedPassword, { algorithm: "bcrypt", cost: 12 });
+      updatePayload.authVersion = (target.authVersion ?? 0) + 1;
     }
-    if (password !== undefined && String(password).trim().length >= 4) {
-      updatePayload.passwordHash = await Bun.password.hash(String(password).trim(), { algorithm: "bcrypt", cost: 12 });
+    if (status !== undefined && status !== target.status) {
+      if (!["active", "inactive"].includes(status)) {
+        return c.json({ success: false, message: "Status staf tidak valid" }, 400);
+      }
+      await changeLifecycle("user", id, status, user.userId);
     }
 
-    await db.update(users).set(updatePayload).where(eq(users.id, id));
+    if (Object.keys(updatePayload).length > 0) {
+      await db.update(users).set(updatePayload).where(eq(users.id, id));
+    }
+    if (updatePayload.passwordHash) {
+      await db.delete(authSessions).where(eq(authSessions.userId, id));
+    }
     return c.json({ success: true, message: "Data staf kasir berhasil diperbarui" });
   } catch (error: any) {
-    return c.json({ success: false, message: error.message }, 500);
+    const statusCode = error?.message?.includes("Kuota") || error?.message?.includes("Premium") ? 409 : 500;
+    return c.json({ success: false, message: error.message }, statusCode);
   }
 });
 
@@ -1127,18 +1303,22 @@ app.post("/api/staff/:id/reset-password", authMiddleware, requireRole(["superadm
     if (target.role !== "staff") {
       return c.json({ success: false, message: "Hanya akun staf kasir yang dapat direset dari menu ini" }, 400);
     }
-    if (user.role !== "superadmin" && target.tenantId !== user.tenantId) {
+    if (user.role !== "superadmin" && !(await isBranchOwnedByUser(target.tenantId, user.userId))) {
       return c.json({ success: false, message: "Akses ditolak: Staf bukan milik outlet Anda" }, 403);
     }
 
     const body = await c.req.json();
     const { newPassword } = body;
-    if (!newPassword || typeof newPassword !== "string" || newPassword.trim().length < 4) {
+    const trimmed = typeof newPassword === "string" ? newPassword.trim() : "";
+    if (!trimmed || trimmed.length < 10 || trimmed.length > 128) {
       return c.json({ success: false, message: "Kata sandi baru minimal 10 karakter" }, 400);
     }
 
-    const passwordHash = await Bun.password.hash(newPassword.trim(), { algorithm: "bcrypt", cost: 12 });
-    await db.update(users).set({ passwordHash }).where(eq(users.id, id));
+    const passwordHash = await Bun.password.hash(trimmed, { algorithm: "bcrypt", cost: 12 });
+    await db.transaction(async tx => {
+      await tx.update(users).set({ passwordHash, authVersion: (target.authVersion ?? 0) + 1 }).where(eq(users.id, id));
+      await tx.delete(authSessions).where(eq(authSessions.userId, id));
+    });
     return c.json({ success: true, message: "Kata sandi staf kasir berhasil direset" });
   } catch (error: any) {
     return c.json({ success: false, message: error.message }, 500);
@@ -1154,7 +1334,7 @@ app.patch("/api/staff/:id/status", authMiddleware, requireRole(["superadmin", "t
     if (target.role !== "staff") {
       return c.json({ success: false, message: "Hanya akun staf kasir yang dapat diubah dari menu ini" }, 400);
     }
-    if (user.role !== "superadmin" && target.tenantId !== user.tenantId) {
+    if (user.role !== "superadmin" && !(await isBranchOwnedByUser(target.tenantId, user.userId))) {
       return c.json({ success: false, message: "Akses ditolak: Staf bukan milik outlet Anda" }, 403);
     }
 
@@ -1175,9 +1355,11 @@ app.patch("/api/staff/:id/status", authMiddleware, requireRole(["superadmin", "t
 app.get("/api/shifts/active", authMiddleware, async (c) => {
   try {
     const user = getUser(c);
-    const tenantId = user.role === "superadmin" && c.req.query("tenantId")
-      ? c.req.query("tenantId")!
-      : (user.tenantId || "tenant-01");
+    const resolved = await resolveReadableTenantId(user, c.req.query("tenantId"));
+    if (resolved.denied) {
+      return c.json({ success: false, message: "Akses ditolak: Anda hanya dapat melihat shift outlet Anda sendiri" }, 403);
+    }
+    const tenantId = resolved.tenantId || user.tenantId || "tenant-01";
     const userId = user.role === "superadmin" && c.req.query("userId")
       ? c.req.query("userId")
       : user.userId;
@@ -1198,8 +1380,10 @@ app.get("/api/shifts/active", authMiddleware, async (c) => {
       return c.json({ success: true, data: null });
     }
 
-    // Get cashier info
-    const cashierUser = (await db.select().from(users).where(eq(users.id, active.userId)))[0];
+    // Get cashier info (projected without passwordHash)
+    const cashierUser = (
+      await db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, active.userId))
+    )[0];
 
     const totals = await shiftCashTotals(db, active);
 
@@ -1286,22 +1470,39 @@ app.post("/api/shifts/close", authMiddleware, async (c) => {
 app.get("/api/shifts/history", authMiddleware, async (c) => {
   try {
     const user = getUser(c);
-    const requestedTenantId = c.req.query("tenantId");
-    const tenantId = user.role === "superadmin"
-      ? (requestedTenantId && requestedTenantId !== "all" ? requestedTenantId : null)
-      : user.tenantId;
+    const resolved = await resolveReadableTenantId(user, c.req.query("tenantId"));
+    if (resolved.denied) {
+      return c.json({ success: false, message: "Akses ditolak: Anda hanya dapat melihat riwayat shift outlet Anda sendiri" }, 403);
+    }
+    const tenantId = resolved.tenantId;
 
     const shiftRows = await db.select().from(shifts).where(and(
       tenantId ? eq(shifts.tenantId, tenantId) : undefined,
       user.role === "staff" ? eq(shifts.userId, user.userId) : undefined,
     )).orderBy(desc(shifts.openedAt)).limit(200);
 
-    const userRows = await db.select().from(users);
+    const userIds = Array.from(new Set(shiftRows.map((s) => s.userId)));
+    const userRows = userIds.length
+      ? await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(inArray(users.id, userIds))
+      : [];
+    const userMap = new Map(userRows.map((u) => [u.id, u]));
+
+    const openLiveTotals = new Map<string, { systemCashTotal: number; ordersCount: number }>();
+    const openShifts = shiftRows.filter((s) => s.status === "open");
+    await Promise.all(
+      openShifts.map(async (s) => {
+        openLiveTotals.set(s.id, await shiftCashTotals(db, s));
+      }),
+    );
 
     const enriched = shiftRows.map((s) => {
-      const u = userRows.find((usr) => usr.id === s.userId);
+      const u = userMap.get(s.userId);
+      const live = openLiveTotals.get(s.id);
+      const systemCashTotal = live ? live.systemCashTotal : s.systemCashTotal;
       return {
         ...s,
+        systemCashTotal,
+        expectedCash: s.startingCash + systemCashTotal,
         cashierName: u ? u.name : "Kasir",
         cashierEmail: u ? u.email : "",
       };
@@ -1317,7 +1518,19 @@ app.get("/api/shifts/history", authMiddleware, async (c) => {
 // ==========================================
 app.get("/api/orders/:id/wa-logs", authMiddleware, async (c) => {
   try {
+    const user = getUser(c);
     const orderId = routeParam(c, "id");
+    const [order] = await db
+      .select({ id: orders.id, tenantId: orders.tenantId })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+    if (!order) {
+      return c.json({ success: false, message: "Pesanan tidak ditemukan" }, 404);
+    }
+    if (!(await canAccessTenant(user, order.tenantId))) {
+      return c.json({ success: false, message: "Akses ditolak" }, 403);
+    }
     const logs = await db.select().from(waLogs).where(eq(waLogs.orderId, orderId)).orderBy(desc(waLogs.createdAt));
     return c.json({ success: true, data: logs });
   } catch (error: any) {
@@ -1330,7 +1543,7 @@ app.get("/api/tenants/:id/wa-logs", authMiddleware, async (c) => {
     const user = getUser(c);
     const tenantId = routeParam(c, "id");
 
-    if (user.role !== "superadmin" && user.tenantId !== tenantId) {
+    if (!(await canAccessTenant(user, tenantId))) {
       return c.json({ success: false, message: "Akses ditolak" }, 403);
     }
 
@@ -1349,10 +1562,23 @@ app.post("/api/whatsapp/log", authMiddleware, async (c) => {
     const user = getUser(c);
     const body = await c.req.json();
     const { tenantId: rawTenantId, orderId, recipientPhone, recipientName, messagePreview, status, mode, errorMessage } = body;
-    const targetTenantId = user.role === "superadmin" && rawTenantId ? rawTenantId : (user.tenantId || "tenant-01");
+    const requestedTenantId = typeof rawTenantId === "string" && rawTenantId.trim() ? rawTenantId.trim() : undefined;
+    if (requestedTenantId && !(await canAccessTenant(user, requestedTenantId))) {
+      return c.json({ success: false, message: "Akses ditolak" }, 403);
+    }
+    const targetTenantId = requestedTenantId || user.tenantId || (user.role === "superadmin" ? "tenant-01" : null);
+    if (!targetTenantId) {
+      return c.json({ success: false, message: "Cabang tidak ditemukan" }, 400);
+    }
+    if (orderId) {
+      const [ord] = await db.select({ tenantId: orders.tenantId }).from(orders).where(eq(orders.id, String(orderId))).limit(1);
+      if (!ord || ord.tenantId !== targetTenantId) {
+        return c.json({ success: false, message: "Order bukan milik cabang ini" }, 403);
+      }
+    }
 
     const newLog = {
-      id: `walog-${Date.now()}`,
+      id: `walog-${crypto.randomUUID().slice(0, 12)}`,
       tenantId: targetTenantId,
       orderId: orderId || null,
       recipientPhone: recipientPhone || "",
@@ -1374,10 +1600,11 @@ app.post("/api/whatsapp/log", authMiddleware, async (c) => {
 app.get("/api/customers", authMiddleware, async (c) => {
   try {
     const user = getUser(c);
-    const requestedTenantId = c.req.query("tenantId");
-    const tenantId = user.role === "superadmin"
-      ? (requestedTenantId && requestedTenantId !== "all" ? requestedTenantId : null)
-      : user.tenantId;
+    const resolved = await resolveReadableTenantId(user, c.req.query("tenantId"));
+    if (resolved.denied) {
+      return c.json({ success: false, message: "Akses ditolak: Anda hanya dapat melihat pelanggan outlet Anda sendiri" }, 403);
+    }
+    const tenantId = resolved.tenantId;
 
     const custList = tenantId
       ? await db.select().from(customers).where(eq(customers.tenantId, tenantId))
@@ -1393,15 +1620,27 @@ app.post("/api/customers", authMiddleware, async (c) => {
   try {
     const user = getUser(c);
     const body = await c.req.json();
-    const targetTenantId = user.role === "superadmin" && body.tenantId ? body.tenantId : (user.tenantId || "tenant-01");
+    const requestedTenantId = typeof body.tenantId === "string" && body.tenantId.trim() ? body.tenantId.trim() : undefined;
+    if (requestedTenantId && !(await canAccessTenant(user, requestedTenantId))) {
+      return c.json({ success: false, message: "Akses ditolak: Cabang bukan milik Anda" }, 403);
+    }
+    const targetTenantId = requestedTenantId || user.tenantId || (user.role === "superadmin" ? "tenant-01" : null);
+    if (!targetTenantId) {
+      return c.json({ success: false, message: "Cabang tidak ditemukan" }, 400);
+    }
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+    if (!name || !phone) {
+      return c.json({ success: false, message: "Nama dan nomor telepon pelanggan wajib diisi" }, 400);
+    }
 
     const newCust = {
-      id: `cust-${Date.now()}`,
+      id: `cust-${crypto.randomUUID().slice(0, 12)}`,
       tenantId: targetTenantId,
-      name: body.name,
-      phone: body.phone,
-      address: body.address || "",
-      notes: body.notes || "",
+      name,
+      phone,
+      address: typeof body.address === "string" ? body.address.trim() : "",
+      notes: typeof body.notes === "string" ? body.notes.trim() : "",
     };
 
     await db.insert(customers).values(newCust);
@@ -1418,7 +1657,7 @@ app.put("/api/customers/:id", authMiddleware, async (c) => {
     const [existing] = await db.select().from(customers).where(eq(customers.id, id));
     if (!existing) return c.json({ success: false, message: "Pelanggan tidak ditemukan" }, 404);
 
-    if (user.role !== "superadmin" && existing.tenantId !== user.tenantId) {
+    if (!(await canAccessTenant(user, existing.tenantId))) {
       return c.json({ success: false, message: "Akses ditolak: Pelanggan bukan milik outlet Anda" }, 403);
     }
 
@@ -1445,7 +1684,7 @@ app.delete("/api/customers/:id", authMiddleware, async (c) => {
     const [existing] = await db.select().from(customers).where(eq(customers.id, id));
     if (!existing) return c.json({ success: false, message: "Pelanggan tidak ditemukan" }, 404);
 
-    if (user.role !== "superadmin" && existing.tenantId !== user.tenantId) {
+    if (!(await canAccessTenant(user, existing.tenantId))) {
       return c.json({ success: false, message: "Akses ditolak: Pelanggan bukan milik outlet Anda" }, 403);
     }
 
@@ -1460,33 +1699,45 @@ app.delete("/api/customers/:id", authMiddleware, async (c) => {
 app.get("/api/orders", authMiddleware, async (c) => {
   try {
     const user = getUser(c);
-    const tenantIdQuery = c.req.query("tenantId");
-    const targetTenantId =
-      user.role === "superadmin"
-        ? (tenantIdQuery && tenantIdQuery !== "all" ? tenantIdQuery : null)
-        : user.tenantId;
+    const resolved = await resolveReadableTenantId(user, c.req.query("tenantId"));
+    if (resolved.denied) {
+      return c.json({ success: false, message: "Akses ditolak: Anda hanya dapat melihat pesanan outlet Anda sendiri" }, 403);
+    }
+    const targetTenantId = resolved.tenantId;
 
-    const orderList = targetTenantId
-      ? await db
-          .select()
-          .from(orders)
-          .where(eq(orders.tenantId, targetTenantId))
-          .orderBy(desc(orders.createdAt))
-      : await db.select().from(orders).orderBy(desc(orders.createdAt));
+    const [orderList, custList, allWaLogs, cash] = await Promise.all([
+      targetTenantId
+        ? db.select().from(orders).where(eq(orders.tenantId, targetTenantId)).orderBy(desc(orders.createdAt))
+        : db.select().from(orders).orderBy(desc(orders.createdAt)),
+      targetTenantId
+        ? db.select({ id: customers.id, name: customers.name, phone: customers.phone }).from(customers).where(eq(customers.tenantId, targetTenantId))
+        : db.select({ id: customers.id, name: customers.name, phone: customers.phone }).from(customers),
+      targetTenantId
+        ? db.select({
+            id: waLogs.id, orderId: waLogs.orderId, status: waLogs.status,
+            mode: waLogs.mode, errorMessage: waLogs.errorMessage, createdAt: waLogs.createdAt,
+          }).from(waLogs).where(eq(waLogs.tenantId, targetTenantId)).orderBy(asc(waLogs.createdAt))
+        : db.select({
+            id: waLogs.id, orderId: waLogs.orderId, status: waLogs.status,
+            mode: waLogs.mode, errorMessage: waLogs.errorMessage, createdAt: waLogs.createdAt,
+          }).from(waLogs).orderBy(asc(waLogs.createdAt)),
+      cashEntriesByOrder(targetTenantId),
+    ]);
 
-    const custList = targetTenantId
-      ? await db.select().from(customers).where(eq(customers.tenantId, targetTenantId))
-      : await db.select().from(customers);
-    const allWaLogs = targetTenantId
-      ? await db.select().from(waLogs).where(eq(waLogs.tenantId, targetTenantId))
-      : await db.select().from(waLogs);
+    const custMap = new Map(custList.map((cust) => [cust.id, cust]));
+    const waLogsByOrder = new Map<string, (typeof allWaLogs)[number][]>();
+    for (const log of allWaLogs) {
+      if (!log.orderId) continue;
+      const list = waLogsByOrder.get(log.orderId) || [];
+      list.push(log);
+      waLogsByOrder.set(log.orderId, list);
+    }
 
-    const cash = await cashEntriesByOrder(targetTenantId);
     const replacements = new Map(orderList.flatMap(order => order.replacesOrderId ? [[order.replacesOrderId, order.id]] : []));
     const enriched = orderList.map((ord) => {
       const financial = orderCashState(ord, cash.get(ord.id) || []);
-      const cust = custList.find((c) => c.id === ord.customerId);
-      const orderWaLogs = allWaLogs.filter((w) => w.orderId === ord.id);
+      const cust = custMap.get(ord.customerId) || null;
+      const orderWaLogs = waLogsByOrder.get(ord.id) || [];
       const waSent = orderWaLogs.some((w) => w.status === "sent");
       const latestWaLog = orderWaLogs.length > 0 ? orderWaLogs[orderWaLogs.length - 1] : null;
 
@@ -1700,7 +1951,8 @@ app.post("/api/orders", authMiddleware, async (c) => {
         }
       }
 
-      const messageText = `Halo Kak ${cust.name}! 👋 Terima kasih telah mencuci di *${outletName}*.\n\nPesanan cucian Anda telah kami terima dengan rincian nota digital berikut:\n\n📄 *No. Nota:* ${invoiceNo}\n📅 *Waktu Masuk:* ${formattedDate}\n${itemsFormattedText}\n💵 *Total Biaya:* Rp ${finalTotalAmount.toLocaleString("id-ID")}\n💰 *Status Bayar:* ${paymentNote}\n⏱️ *Estimasi Selesai:* ${slaText}${paymentInstructions}\n⏰ *Jam Buka Outlet:*\n• Senin - Jumat : 08.00 - 16.00\n• Sabtu : 08.00 - 13.00\n\nKami akan mengabari Anda kembali via WhatsApp begitu cucian selesai dan siap diambil. Terima kasih! 🙏`;
+      const openingHoursText = parseOpeningHours(tenant?.openingHours).summaryText;
+      const messageText = `Halo Kak ${cust.name}! 👋 Terima kasih telah mencuci di *${outletName}*.\n\nPesanan cucian Anda telah kami terima dengan rincian nota digital berikut:\n\n📄 *No. Nota:* ${invoiceNo}\n📅 *Waktu Masuk:* ${formattedDate}\n${itemsFormattedText}\n💵 *Total Biaya:* Rp ${finalTotalAmount.toLocaleString("id-ID")}\n💰 *Status Bayar:* ${paymentNote}\n⏱️ *Estimasi Selesai:* ${slaText}${paymentInstructions}\n⏰ *Jam Buka Outlet:*\n${openingHoursText}\n\nKami akan mengabari Anda kembali via WhatsApp begitu cucian selesai dan siap diambil. Terima kasih! 🙏`;
 
       waData = {
         phone: cleanPhone,
@@ -1736,17 +1988,17 @@ app.patch("/api/orders/:id/status", authMiddleware, async (c) => {
     const parsed = z.object({
       status: z.enum(["process", "washing", "drying_ironing", "ready", "completed", "cancelled"]),
       reason: financialReason.optional(),
+      sendWa: z.boolean().optional().default(true),
     }).safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw new OrderError("Status atau alasan tidak valid.", 400);
-    const { status, reason } = parsed.data;
+    const { status, reason, sendWa } = parsed.data;
     const existing = await lockOrder(tx, id, user);
     if (existing.status === status) return c.json({ success: true, message: "Status sudah tercatat." });
-    if (existing.status === "cancelled" || (existing.status === "completed" && status !== "cancelled")) {
+    if (existing.status === "cancelled" || existing.status === "completed") {
       throw new OrderError("Status nota sudah final.");
     }
     const state = await orderCashInTransaction(tx, existing);
-    const cancellationNeedsOwner = status === "cancelled" &&
-      (existing.paymentStatus !== "unpaid" || existing.status === "completed");
+    const cancellationNeedsOwner = status === "cancelled" && existing.paymentStatus !== "unpaid";
     const handoverWithDebt = status === "completed" && !state.receipt;
     if (cancellationNeedsOwner || handoverWithDebt) {
       requireOrderOwner(user);
@@ -1769,9 +2021,9 @@ app.patch("/api/orders/:id/status", authMiddleware, async (c) => {
     const tenantResults = await tx.select().from(tenants).where(eq(tenants.id, existing.tenantId));
     const tenant = tenantResults[0];
 
-    // WhatsApp notification ONLY prepared and sent when status is "ready" (Siap Diambil)
+    // WhatsApp notification ONLY prepared and sent when status is "ready" (Siap Diambil) and sendWa is true
     let waData = null;
-    if (status === "ready" && cust && cust.phone) {
+    if (status === "ready" && sendWa && cust && cust.phone) {
       const cleanPhone = cust.phone.replace(/[^0-9]/g, "").replace(/^0/, "62");
       const outletName = tenant ? tenant.outletName : "Laundry Cleanique";
       const paymentNote = existing.paymentStatus === "paid" ? "✅ LUNAS" : `⚠️ BELUM LUNAS (Rp ${existing.totalAmount.toLocaleString("id-ID")})`;
@@ -1805,7 +2057,8 @@ app.patch("/api/orders/:id/status", authMiddleware, async (c) => {
         }
       }
 
-      const messageText = `Halo Kak ${cust.name}! 👋\n\nKabar gembira, cucian Anda di *${outletName}* sudah *SELESAI & SIAP DIAMBIL* 🧺✨\n\n📄 *No. Nota:* ${existing.invoiceNo}\n${itemsFormattedText}\n💰 *Status Bayar:* ${paymentNote}${paymentInstructions}\n⏰ *Jam Buka Outlet:*\n• Senin - Jumat : 08.00 - 16.00\n• Sabtu : 08.00 - 13.00\n\nTerima kasih telah mempercayakan pakaian Anda kepada kami! 🙏`;
+      const openingHoursText = parseOpeningHours(tenant?.openingHours).summaryText;
+      const messageText = `Halo Kak ${cust.name}! 👋\n\nKabar gembira, cucian Anda di *${outletName}* sudah *SELESAI & SIAP DIAMBIL* 🧺✨\n\n📄 *No. Nota:* ${existing.invoiceNo}\n${itemsFormattedText}\n💰 *Status Bayar:* ${paymentNote}${paymentInstructions}\n⏰ *Jam Buka Outlet:*\n${openingHoursText}\n\nTerima kasih telah mempercayakan pakaian Anda kepada kami! 🙏`;
 
       waData = {
         phone: cleanPhone,
@@ -1955,11 +2208,11 @@ app.delete(
 app.get("/api/expenses", authMiddleware, requireRole(["superadmin", "tenant_owner"]), async (c) => {
   try {
     const user = getUser(c);
-    const tenantIdQuery = c.req.query("tenantId");
-    const targetTenantId =
-      user.role === "superadmin"
-        ? (tenantIdQuery && tenantIdQuery !== "all" ? tenantIdQuery : null)
-        : user.tenantId;
+    const resolved = await resolveReadableTenantId(user, c.req.query("tenantId"));
+    if (resolved.denied) {
+      return c.json({ success: false, message: "Akses ditolak: Anda hanya dapat melihat kas outlet Anda sendiri" }, 403);
+    }
+    const targetTenantId = resolved.tenantId;
 
     const expList = targetTenantId
       ? await db
@@ -1979,24 +2232,52 @@ app.post("/api/expenses", authMiddleware, requireRole(["superadmin", "tenant_own
   try {
     const user = getUser(c);
     const body = await c.req.json();
-    const tenantId = user.role === "superadmin" ? (body.tenantId || user.tenantId || "tenant-01") : user.tenantId;
+    const requestedTenantId = typeof body.tenantId === "string" ? body.tenantId : undefined;
+    let tenantId = user.role === "superadmin" ? (requestedTenantId && requestedTenantId !== "all" ? requestedTenantId : user.tenantId || "tenant-01") : user.tenantId;
+    if (user.role === "tenant_owner" && requestedTenantId && requestedTenantId !== tenantId) {
+      if (!(await isBranchOwnedByUser(requestedTenantId, user.userId))) {
+        return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
+      }
+      tenantId = requestedTenantId;
+    }
     if (!tenantId) {
       return c.json({ success: false, message: "Tenant ID tidak valid" }, 400);
     }
 
     const type = body.type === "income" ? "income" : "expense";
+    const amount = Number(body.amount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return c.json({ success: false, message: "Nominal kas harus bilangan bulat lebih dari 0" }, 400);
+    }
+    const cleanCategory = typeof body.category === "string" && body.category.trim() ? body.category.trim() : (type === "income" ? "Penjualan Retail" : "Lain-lain");
+    const allowedMethods = new Set(["cash", "qris", "transfer", "ewallet"]);
+    const rawMethod = typeof body.paymentMethod === "string" ? body.paymentMethod : undefined;
+    const paymentMethod = rawMethod && allowedMethods.has(rawMethod) ? rawMethod : (body.shiftId ? "cash" : null);
+    const shiftId = typeof body.shiftId === "string" && body.shiftId.trim() ? body.shiftId.trim() : null;
+
+    if (shiftId) {
+      if (paymentMethod !== "cash") {
+        return c.json({ success: false, message: "Hanya pengeluaran/pemasukan tunai yang memengaruhi laci shift" }, 400);
+      }
+      const [drawer] = await db.select().from(shifts).where(and(eq(shifts.id, shiftId), eq(shifts.tenantId, tenantId)));
+      if (!drawer || drawer.status !== "open") {
+        return c.json({ success: false, message: "Pilih shift kasir yang masih aktif (open)" }, 409);
+      }
+    }
 
     const newExpense = {
-      id: `exp-${Date.now()}`,
+      id: `exp-${crypto.randomUUID().slice(0, 12)}`,
       tenantId,
       type,
-      category: body.category || (type === "income" ? "Penjualan Retail" : "Lain-lain"),
-      amount: Number(body.amount) || 0,
-      notes: body.notes || "",
-      expenseDate: body.expenseDate || today(),
+      category: cleanCategory,
+      amount,
+      notes: typeof body.notes === "string" ? body.notes.trim() : "",
+      expenseDate: typeof body.expenseDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.expenseDate) ? body.expenseDate : today(),
+      shiftId,
+      paymentMethod,
       rentDurationMonths: body.rentDurationMonths ? Number(body.rentDurationMonths) : null,
       rentStartDate: body.rentStartDate || null,
-      isAutoGenerated: body.isAutoGenerated === "true" ? "true" : "false",
+      isAutoGenerated: "false",
       createdAt: new Date().toISOString(),
     };
 
@@ -2015,14 +2296,58 @@ app.post("/api/expenses", authMiddleware, requireRole(["superadmin", "tenant_own
 app.get("/api/reports/business-health", authMiddleware, requireRole(["superadmin", "tenant_owner"]), async (c) => {
   try {
     const user = getUser(c);
-    const targetTenantId = user.role === "superadmin" && c.req.query("tenantId") ? c.req.query("tenantId") : user.tenantId;
-    if (!targetTenantId) {
+    const queryTenantId = c.req.query("tenantId");
+    let targetTenantId = user.role === "superadmin" ? (queryTenantId && queryTenantId !== "all" ? queryTenantId : null) : user.tenantId;
+    if (user.role === "tenant_owner" && queryTenantId && queryTenantId !== "all" && queryTenantId !== targetTenantId) {
+      if (!(await isBranchOwnedByUser(queryTenantId, user.userId))) {
+        return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
+      }
+      targetTenantId = queryTenantId;
+    }
+    if (!targetTenantId && user.role !== "superadmin") {
       return c.json({ success: false, message: "Tenant ID diperlukan" }, 400);
     }
 
-    const [tenant] = await db.select().from(tenants).where(eq(tenants.id, targetTenantId));
-    const allOrders = await db.select().from(orders).where(eq(orders.tenantId, targetTenantId));
-    const allExpenses = await db.select().from(expenses).where(eq(expenses.tenantId, targetTenantId));
+    const startDate = c.req.query("startDate");
+    const endDate = c.req.query("endDate");
+    const inPeriod = (dateKey: string) =>
+      (!startDate || dateKey >= startDate) && (!endDate || dateKey <= endDate);
+
+    const [tenant] = targetTenantId
+      ? await db.select().from(tenants).where(eq(tenants.id, targetTenantId))
+      : await db.select().from(tenants).limit(1);
+
+    const allOrders = targetTenantId
+      ? await db.select().from(orders).where(eq(orders.tenantId, targetTenantId))
+      : await db.select().from(orders);
+    const allExpenses = targetTenantId
+      ? await db.select().from(expenses).where(eq(expenses.tenantId, targetTenantId))
+      : await db.select().from(expenses);
+    const cash = await cashEntriesByOrder(targetTenantId);
+
+    const filteredOrders = allOrders.filter((o) => {
+      const d = o.createdAt ? toDateOnly(new Date(o.createdAt)) : "";
+      return !d || inPeriod(d);
+    });
+    const filteredExpenses = allExpenses.filter((e) => !e.expenseDate || inPeriod(e.expenseDate));
+
+    let settledOrderRevenue = 0;
+    let unpaidOutstanding = 0;
+    for (const order of allOrders) {
+      const state = orderCashState(order, cash.get(order.id) || []);
+      if (state.receipt) {
+        const d = toDateOnly(new Date(state.receipt.occurredAt));
+        if (inPeriod(d)) settledOrderRevenue += state.receipt.amount;
+      }
+      if (state.refund) {
+        const d = toDateOnly(new Date(state.refund.occurredAt));
+        if (inPeriod(d)) settledOrderRevenue -= state.refund.amount;
+      }
+      if (order.paymentStatus === "unpaid" && order.status !== "cancelled") {
+        const d = order.createdAt ? toDateOnly(new Date(order.createdAt)) : "";
+        if (!d || inPeriod(d)) unpaidOutstanding += order.totalAmount;
+      }
+    }
 
     let customRatios = null;
     if (tenant?.customSopRatios) {
@@ -2032,8 +2357,10 @@ app.get("/api/reports/business-health", authMiddleware, requireRole(["superadmin
     }
 
     const health = calculateBusinessHealth({
-      orders: allOrders,
-      expenses: allExpenses,
+      orders: filteredOrders,
+      expenses: filteredExpenses,
+      settledOrderRevenue,
+      unpaidOutstanding,
       customRatios,
     });
 
@@ -2113,8 +2440,17 @@ app.delete("/api/expenses/:id", authMiddleware, requireRole(["superadmin", "tena
       return c.json({ success: false, message: "Catatan transaksi tidak ditemukan" }, 404);
     }
 
-    if (user.role !== "superadmin" && existing.tenantId !== user.tenantId) {
+    if (user.role !== "superadmin" && !(await isBranchOwnedByUser(existing.tenantId, user.userId))) {
       return c.json({ success: false, message: "Akses ditolak: Catatan transaksi bukan milik outlet Anda" }, 403);
+    }
+    if (existing.isAutoGenerated === "true") {
+      return c.json({ success: false, message: "Catatan otomatis sistem tidak dapat dihapus secara manual" }, 409);
+    }
+    if (existing.shiftId) {
+      const [drawer] = await db.select({ status: shifts.status }).from(shifts).where(eq(shifts.id, existing.shiftId));
+      if (drawer && drawer.status !== "open") {
+        return c.json({ success: false, message: "Transaksi yang tercatat pada shift kasir tertutup tidak dapat dihapus" }, 409);
+      }
     }
 
     await db.delete(expenses).where(eq(expenses.id, id));
@@ -2128,21 +2464,21 @@ app.delete("/api/expenses/:id", authMiddleware, requireRole(["superadmin", "tena
 app.get("/api/stats/cashflow", authMiddleware, requireRole(["superadmin", "tenant_owner"]), async (c) => {
   try {
     const user = getUser(c);
-    const tenantIdQuery = c.req.query("tenantId");
-    const targetTenantId =
-      user.role === "superadmin"
-        ? (tenantIdQuery && tenantIdQuery !== "all" ? tenantIdQuery : null)
-        : user.tenantId;
+    const resolved = await resolveReadableTenantId(user, c.req.query("tenantId"));
+    if (resolved.denied) {
+      return c.json({ success: false, message: "Akses ditolak: Anda hanya dapat melihat ringkasan kas outlet Anda sendiri" }, 403);
+    }
+    const targetTenantId = resolved.tenantId;
 
-    const orderList = targetTenantId
-      ? await db.select().from(orders).where(eq(orders.tenantId, targetTenantId))
-      : await db.select().from(orders);
-
-    const expList = targetTenantId
-      ? await db.select().from(expenses).where(eq(expenses.tenantId, targetTenantId))
-      : await db.select().from(expenses);
-
-    const cash = await cashEntriesByOrder(targetTenantId);
+    const [orderList, expList, cash] = await Promise.all([
+      targetTenantId
+        ? db.select().from(orders).where(eq(orders.tenantId, targetTenantId))
+        : db.select().from(orders),
+      targetTenantId
+        ? db.select().from(expenses).where(eq(expenses.tenantId, targetTenantId))
+        : db.select().from(expenses),
+      cashEntriesByOrder(targetTenantId),
+    ]);
     const states = orderList.map(order => ({ order, ...orderCashState(order, cash.get(order.id) || []) }));
     const orderIncome = states.reduce((sum, state) => sum + (state.receipt?.amount || 0), 0);
     const refunds = states.reduce((sum, state) => sum + (state.refund?.amount || 0), 0);
@@ -2202,7 +2538,11 @@ app.post(
         return c.json({ success: false, message: "Pesan tidak boleh kosong" }, 400);
       }
 
-      const tenantId = user.role === "superadmin" && body.tenantId ? body.tenantId : user.tenantId;
+      const requestedTenantId = typeof body.tenantId === "string" && body.tenantId.trim() ? body.tenantId.trim() : undefined;
+      if (requestedTenantId && !(await canAccessTenant(user, requestedTenantId))) {
+        return c.json({ success: false, message: "Akses cabang ditolak" }, 403);
+      }
+      const tenantId = requestedTenantId || user.tenantId;
 
       const aiResult = await askLaundryAssistant({
         message: message.trim(),

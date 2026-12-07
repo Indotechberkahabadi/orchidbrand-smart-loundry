@@ -1,8 +1,8 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "../db";
-import { marketingProfiles, marketingCommissions, marketingWithdrawals, paymentAdjustments, subscriptionInvoices, paymentAttempts, platformCashflow, manualPaymentReceipts } from "../db/schema";
-import { today } from "../utils/date";
-import { invoiceEvent } from "./invoiceLifecycle";
+import { marketingProfiles, marketingCommissions, marketingWithdrawals, paymentAdjustments, subscriptionInvoices, paymentAttempts, platformCashflow, manualPaymentReceipts, tenants, users } from "../db/schema";
+import { addDays, today } from "../utils/date";
+import { invoiceEvent, lockBillingOwner } from "./invoiceLifecycle";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export async function commissionAdjustments(profileId: string, tx: Tx | typeof db = db) {
   const rows = await tx.select({ amount: paymentAdjustments.commissionAmount }).from(paymentAdjustments).innerJoin(subscriptionInvoices, eq(subscriptionInvoices.id, paymentAdjustments.invoiceId)).where(eq(subscriptionInvoices.commissionProfileId, profileId));
@@ -46,9 +46,12 @@ export async function processWithdrawal(id: string, actorId: string, status: "pa
   });
 }
 /** Journal a refund already executed by an operator; this endpoint never transfers money. */
-export async function recordPaymentAdjustment(invoiceId: string, actorId: string, input: { requestKey: string; amount: number; commissionAmount: number; notes: string; type: string }) {
+export async function recordPaymentAdjustment(invoiceId: string, actorId: string, input: { requestKey: string; amount: number; commissionAmount: number; notes: string; type: string; revokeEntitlement?: boolean }) {
   if (!/^[a-zA-Z0-9-]{16,80}$/.test(input.requestKey) || !["refund","duplicate_refund"].includes(input.type) || !Number.isSafeInteger(input.amount) || input.amount<=0 || !Number.isSafeInteger(input.commissionAmount) || input.commissionAmount<0 || typeof input.notes !== "string" || input.notes.trim().length<10 || input.notes.length>2000) throw new Error("Penyesuaian tidak valid; isi referensi refund dan alasan lengkap");
   return db.transaction(async tx => {
+    const [known] = await tx.select({ userId: subscriptionInvoices.userId }).from(subscriptionInvoices).where(eq(subscriptionInvoices.id, invoiceId));
+    if (!known) throw new Error("Invoice tidak ditemukan");
+    await lockBillingOwner(tx, known.userId);
     const [invoice] = await tx.select().from(subscriptionInvoices).where(eq(subscriptionInvoices.id,invoiceId)).for("update");
     if (!invoice || !["paid", "review_required"].includes(invoice.status)) throw new Error("Invoice tidak memiliki penerimaan yang dapat dikoreksi");
     const [existing] = await tx.select().from(paymentAdjustments).where(eq(paymentAdjustments.requestKey,input.requestKey));
@@ -68,11 +71,25 @@ export async function recordPaymentAdjustment(invoiceId: string, actorId: string
     const id=crypto.randomUUID();
     const [record]=await tx.insert(paymentAdjustments).values({ id, invoiceId, requestKey: input.requestKey, amount:input.amount, commissionAmount:input.commissionAmount, type:input.type, notes:input.notes.trim(), createdBy:actorId }).returning();
     await tx.insert(platformCashflow).values({id:`adjustment:${id}`,type:"expense",category:"subscription_refund",amount:input.amount,date:today(),tenantId:invoice.tenantId,description:`Refund ${invoice.invoiceNo}`,notes:input.notes,createdByUserId:actorId});
+    const totalRefund = adjustments.reduce((sum, adjustment) => sum + adjustment.amount, 0) + input.amount;
     if (invoice.status === "paid" && invoice.activationStatus !== "active") {
-      const totalRefund = adjustments.reduce((sum, adjustment) => sum + adjustment.amount, 0) + input.amount;
       await tx.update(subscriptionInvoices).set({ activationStatus: totalRefund >= receipts ? "refunded" : "pending_review", activationReason: "refund_requires_review", activationReviewedAt: null, invalidatedAt: invoice.invalidatedAt || new Date().toISOString(), invalidationReason: invoice.invalidationReason || "payment_refunded" }).where(eq(subscriptionInvoices.id, invoiceId));
+    } else if (invoice.status === "paid" && invoice.activationStatus === "active" && input.revokeEntitlement && totalRefund >= receipts) {
+      await tx.update(subscriptionInvoices).set({
+        activationStatus: "refunded",
+        activationReason: "payment_refunded_revoked",
+        activationReviewedAt: null,
+        invalidatedAt: invoice.invalidatedAt || new Date().toISOString(),
+        invalidationReason: invoice.invalidationReason || "payment_refunded",
+      }).where(eq(subscriptionInvoices.id, invoiceId));
+      const [owner] = await tx.select().from(users).where(eq(users.id, invoice.userId)).for("update");
+      if (owner && owner.subscriptionUntil === invoice.periodEnd) {
+        const revertedUntil = invoice.periodStart && invoice.periodStart >= today() ? invoice.periodStart : addDays(-1);
+        await tx.update(users).set({ subscriptionUntil: revertedUntil }).where(eq(users.id, owner.id));
+        await tx.update(tenants).set({ subscriptionUntil: revertedUntil }).where(eq(tenants.userId, owner.id));
+      }
     }
-    await invoiceEvent(tx, invoiceId, "refund_recorded", actorId, { amount: input.amount, type: input.type }, `refund:${record.id}`);
+    await invoiceEvent(tx, invoiceId, "refund_recorded", actorId, { amount: input.amount, type: input.type, revokeEntitlement: Boolean(input.revokeEntitlement) }, `refund:${record.id}`);
     return record;
   });
 }

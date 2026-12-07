@@ -1,5 +1,6 @@
 import { OperationalContext } from "./types";
 import { checkRoleAccessViolation } from "./rbacGuard";
+import { getLaundryFollowUp } from "./conversationScope";
 
 /**
  * Fallback cerdas jika API Cloud AI sedang sibuk atau offline
@@ -33,7 +34,7 @@ export function generateLocalFallbackReply(
   // =========================================================================
   const cleanMsg = lower.trim().replace(/[!.,?]/g, "");
   if (["halo", "halo copilot", "hai", "hi", "p", "pagi", "selamat pagi", "siang", "selamat siang", "sore", "selamat sore", "malam", "selamat malam", "assalamualaikum", "tes", "test"].includes(cleanMsg)) {
-    return `Halo! Ada yang bisa saya bantu seputar operasional Laundry Cleanique hari ini? 😊`;
+    return `Halo! ${getLaundryFollowUp(role)}`;
   }
 
   // =========================================================================
@@ -410,9 +411,9 @@ export function generateLocalFallbackReply(
     return (
       `💰 **Panduan Menu Keuangan & Laporan (Buku Kas Toko):**\n\n` +
       `Buka menu **Keuangan & Laporan** untuk memantau arus uang toko:\n` +
-      `1. **Uang Masuk:** Otomatis tercatat saat pesanan cucian berstatus *Lunas*.\n` +
+      `1. **Uang Masuk Pesanan:** Otomatis tercatat saat pembayaran pesanan diselesaikan pada tanggal bayar WIB.\n` +
       `2. **Pengeluaran Toko:** Klik **Catat Pengeluaran** untuk input belanja deterjen, parfum, gas, listrik/air, atau sewa.\n` +
-      `3. **Laba Bersih & Laporan:** Sistem menghitung omset dikurangi pengeluaran beserta analisis **Kesehatan Bisnis** dan ekspor CSV/PDF.\n\n` +
+      `3. **Laba Bersih & Laporan:** Sistem menghitung total uang masuk dikurangi pengeluaran beserta analisis **Kesehatan Bisnis** dan ekspor CSV/PDF.\n\n` +
       `[ACTION:NAVIGATE:finance]`
     );
   }
@@ -592,10 +593,10 @@ export function generateLocalFallbackReply(
         `🏆 **Skor Kesehatan Bisnis:** **${bh.healthScore} / 100** (${bh.ratingText})\n\n` +
         `📊 **Ringkasan Finansial Berjalan:**\n` +
         `• Total Cucian Kiloan (Cuci): **${bh.totalWashKg} Kg**\n` +
-        `• Omset Masuk Lunas: **Rp ${bh.monthlyRevenue.toLocaleString("id-ID")}**\n` +
+        `• Uang Masuk Pesanan (Settled): **Rp ${bh.monthlyRevenue.toLocaleString("id-ID")}**\n` +
         `• Beban Pengeluaran Efektif: **Rp ${bh.monthlyExpense.toLocaleString("id-ID")}**\n` +
         `• Estimasi Laba Bersih: **Rp ${bh.monthlyNetProfit.toLocaleString("id-ID")}** (Margin: **${bh.netMarginPct}%**)\n` +
-        `• Rasio HPP Bahan Kimia vs Omset: **${bh.chemicalRatioPct}%** (Ideal: 12-18%)\n\n` +
+        `• Rasio HPP Bahan Kimia vs Uang Masuk: **${bh.chemicalRatioPct}%** (Ideal: 12-18%)\n\n` +
         `🧺 **Audit Pemakaian Bahan (Estimasi SOP vs Belanja Riil):**\n` +
         `${matLines}\n\n` +
         `🏢 **Pelacakan Sewa Ruko:**\n` +
@@ -625,7 +626,7 @@ export function generateLocalFallbackReply(
     lower.includes("ringkasan") ||
     lower.includes("omset") ||
     lower.includes("performa") ||
-    lower.includes("hari ini")
+    (lower.includes("hari ini") && /\b(outlet|cabang|toko|laundry|pesanan|operasional)\b/.test(lower))
   ) {
     if (isStaff) {
       return (
@@ -644,7 +645,7 @@ export function generateLocalFallbackReply(
       `📊 **Ringkasan Operasional Hari Ini (${context.todayStr})**\n\n` +
       `🏪 **Outlet:** ${context.outletName}\n` +
       `📦 **Pesanan Masuk Hari Ini:** ${context.ordersTodayCount} pesanan\n` +
-      `💰 **Omset Tunai / Lunas Hari Ini:** Rp ${context.revenueToday.toLocaleString("id-ID")}\n\n` +
+      `💰 **Uang Masuk Pesanan Hari Ini (WIB):** Rp ${context.revenueToday.toLocaleString("id-ID")}\n\n` +
       `🧺 **Status Antrian Cucian:**\n` +
       `• Sedang Diproses (Cuci/Setrika): **${context.processCount}** nota\n` +
       `• Siap Diambil Pelanggan: **${context.readyCount}** nota\n` +
@@ -658,14 +659,10 @@ export function generateLocalFallbackReply(
   // =========================================================================
   // 11. PANDUAN NODA CUCIAN (Semua Role)
   // =========================================================================
-  if (
-    lower.includes("tinta") ||
-    lower.includes("minyak") ||
-    lower.includes("darah") ||
-    lower.includes("luntur") ||
-    lower.includes("noda") ||
-    lower.includes("karat")
-  ) {
+  if (/\bnoda\b/.test(lower) || (
+    /\b(pakaian|baju|kain|cucian|seragam)\b/.test(lower) &&
+    /\b(tinta|minyak|darah|luntur|karat)\b/.test(lower)
+  )) {
     if (lower.includes("tinta")) {
       return (
         `🧼 **Panduan Penanganan Noda Tinta Pulpen:**\n\n` +
@@ -718,30 +715,5 @@ export function generateLocalFallbackReply(
     );
   }
 
-  // Default Guidance Response disesuaikan dengan Role
-  if (isStaff) {
-    return (
-      `Halo! Saya **Cleanique AI Copilot** untuk Staf Kasir **${context.outletName}** 🧺✨\n\n` +
-      `Saya dapat memandu Anda menguasai meja kasir:\n\n` +
-      `• 🛒 **Alur Kasir (POS)**: Cara buat nota baru, pilih paket kiloan/satuan, dan pelunasan.\n` +
-      `• 🧺 **Status Cucian**: 6 tahapan cucian dari diterima sampai siap diambil.\n` +
-      `• 🖨️ **Struk Thermal**: Format cetak struk 58mm & 80mm.\n` +
-      `• 💵 **Shift Kasir**: Cara buka shift uang modal awal & tutup shift bebas selisih.\n` +
-      `• 👥 **Pelanggan**: Cek data pelanggan & info resi mandiri.\n` +
-      `• 🧼 **Tips Noda Pakaian**: Solusi praktis noda tinta, darah, minyak, dll.\n\n` +
-      `Silakan tanyakan seputar operasional meja kasir!`
-    );
-  }
-
-  return (
-    `Halo! Saya **Cleanique AI Copilot** untuk **${context.outletName}** 🧺✨\n\n` +
-    `Saya dapat memandu Anda menggunakan seluruh menu sesuai sistem Cleanique terbaru:\n\n` +
-    `• 🧭 **Panduan Menu**: Dashboard, Kasir, Pelanggan, **Keuangan & Laporan**, **Pengaturan**, & **Status Langganan**.\n` +
-    `• ⚙️ **Pengaturan**: Jam Buka Toko, Rekening Bank & QRIS Outlet, & sub-tab **Master Layanan**.\n` +
-    `• 💳 **Perpanjangan Langganan**: Paket Pro (Rp 60.000/30 hari), bayar QRIS Dinamis / Transfer Bank, batas 24 jam, & pembatalan tagihan.\n` +
-    `• 📲 **Pengaturan WhatsApp**: Scan QR Baileys (timeout 45 detik & auto-reconnect) atau Mode Manual.\n` +
-    `• 📊 **Ringkasan & Keuangan**: Cek omset hari ini, Buku Kas, & **Kesehatan Bisnis**.\n` +
-    `• 🧼 **Tips Noda Pakaian**: Solusi noda tinta, darah, minyak, luntur, dll.\n\n` +
-    `Silakan tanyakan hal apa pun seputar operasional outlet Anda!`
-  );
+  return getLaundryFollowUp(role);
 }

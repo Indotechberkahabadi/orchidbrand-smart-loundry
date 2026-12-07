@@ -1,19 +1,48 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { db } from "../db/index";
 import {
   referralCodes,
   referralCodeTenants,
+  referralAssignments,
   referralEvents,
+  subscriptionInvoices,
   marketingProfiles,
   tenants,
-  users,
 } from "../db/schema";
 import { eq, desc, and, sql } from "drizzle-orm";
 import { authMiddleware, getUser } from "../middleware/auth";
 import { requireRole } from "../middleware/rbac";
 import { rateLimit } from "../middleware/rateLimit";
 import { newId } from "../utils/id";
+import { today } from "../utils/date";
 import { validateCode, recordClick } from "../services/referralService";
+
+const referralInputSchema = z.object({
+  code: z.string().trim().min(2).max(50),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(1000).nullable().optional(),
+  discountType: z.enum(["percent", "fixed"]).default("percent"),
+  discountValue: z.number().min(0).default(0),
+  commissionType: z.enum(["percent", "fixed"]).default("percent"),
+  commissionValue: z.number().min(0).default(0),
+  maxUsage: z.number().int().min(1).nullable().optional(),
+  validFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  validUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  appliesToAllTenants: z.union([z.boolean(), z.string()]).optional(),
+  isActive: z.union([z.boolean(), z.string()]).optional(),
+  marketingProfileId: z.string().max(100).nullable().optional(),
+}).superRefine((val, ctx) => {
+  if (val.discountType === "percent" && val.discountValue > 100) {
+    ctx.addIssue({ code: "custom", message: "Persentase diskon maksimal 100%", path: ["discountValue"] });
+  }
+  if (val.commissionType === "percent" && val.commissionValue > 100) {
+    ctx.addIssue({ code: "custom", message: "Persentase komisi maksimal 100%", path: ["commissionValue"] });
+  }
+  if (val.validFrom && val.validUntil && val.validUntil < val.validFrom) {
+    ctx.addIssue({ code: "custom", message: "Tanggal berakhir tidak boleh sebelum tanggal mulai", path: ["validUntil"] });
+  }
+});
 
 const referralRoutes = new Hono();
 
@@ -93,12 +122,26 @@ referralRoutes.get("/", async (c) => {
           .orderBy(desc(referralCodes.createdAt));
       }
     } else {
-      // Tenant owner & staff: ambil kode yang aktif dan berlaku
-      codes = await db
+      // Tenant owner & staff: hanya ambil kode yang aktif, masuk rentang tanggal WIB, dan tidak membocorkan komisi internal
+      const todayKey = today();
+      const activeCodes = await db
         .select()
         .from(referralCodes)
         .where(eq(referralCodes.isActive, "true"))
         .orderBy(desc(referralCodes.createdAt));
+      const allowedTenants = user.tenantId
+        ? await db.select().from(referralCodeTenants).where(and(eq(referralCodeTenants.tenantId, user.tenantId), eq(referralCodeTenants.isEnabled, "true")))
+        : [];
+      const enabledSet = new Set(allowedTenants.map((r) => r.referralCodeId));
+      const sanitized = activeCodes
+        .filter((rc) => {
+          if (rc.validFrom && todayKey < rc.validFrom) return false;
+          if (rc.validUntil && todayKey > rc.validUntil) return false;
+          if (rc.appliesToAllTenants !== "true" && !enabledSet.has(rc.id)) return false;
+          return true;
+        })
+        .map(({ commissionType: _ct, commissionValue: _cv, marketingProfileId: _mp, createdByUserId: _cb, ...pub }) => pub);
+      return c.json({ success: true, data: sanitized });
     }
 
     return c.json({ success: true, data: codes });
@@ -170,27 +213,33 @@ referralRoutes.post("/", requireRole(["superadmin"]), async (c) => {
   try {
     const user = getUser(c);
     const body = await c.req.json();
-
+    const normalized = referralInputSchema.safeParse({
+      ...body,
+      discountValue: body.discountValue !== undefined ? Number(body.discountValue) : 0,
+      commissionValue: body.commissionValue !== undefined ? Number(body.commissionValue) : 0,
+      maxUsage: body.maxUsage ? Number(body.maxUsage) : null,
+      validFrom: body.validFrom || null,
+      validUntil: body.validUntil || null,
+    });
+    if (!normalized.success) {
+      return c.json({ success: false, message: normalized.error.issues[0].message }, 400);
+    }
     const {
       code,
       name,
       description,
-      discountType = "percent",
-      discountValue = 0,
-      commissionType = "percent",
-      commissionValue = 0,
-      maxUsage = null,
-      validFrom = null,
-      validUntil = null,
-      appliesToAllTenants = "true",
+      discountType,
+      discountValue,
+      commissionType,
+      commissionValue,
+      maxUsage,
+      validFrom,
+      validUntil,
+      appliesToAllTenants,
       marketingProfileId: providedMarketingProfileId,
-    } = body;
+    } = normalized.data;
 
-    if (!code || !name) {
-      return c.json({ success: false, message: "Kode dan Nama promo wajib diisi" }, 400);
-    }
-
-    const cleanCode = String(code).trim().toUpperCase();
+    const cleanCode = code.toUpperCase();
 
     // Cek duplikasi kode
     const existing = await db
@@ -202,44 +251,31 @@ referralRoutes.post("/", requireRole(["superadmin"]), async (c) => {
       return c.json({ success: false, message: `Kode '${cleanCode}' sudah digunakan.` }, 400);
     }
 
-    let marketingProfileId = providedMarketingProfileId ?? null;
-
-    // Jika role marketing, otomatis kaitkan ke marketing profil miliknya
-    if (user.role === "marketing") {
-      const profiles = await db
-        .select()
-        .from(marketingProfiles)
-        .where(eq(marketingProfiles.userId, user.userId));
-
-      if (profiles.length > 0) {
-        marketingProfileId = profiles[0].id;
-      }
-    }
-
+    const marketingProfileId = providedMarketingProfileId ?? null;
     const id = newId("ref");
-    const today = new Date().toISOString();
+    const nowIso = new Date().toISOString();
 
     const [created] = await db
       .insert(referralCodes)
       .values({
         id,
         code: cleanCode,
-        name: String(name).trim(),
-        description: description ? String(description).trim() : null,
+        name,
+        description: description ? description.trim() : null,
         discountType,
-        discountValue: Number(discountValue) || 0,
+        discountValue,
         commissionType,
-        commissionValue: Number(commissionValue) || 0,
-        maxUsage: maxUsage ? Number(maxUsage) : null,
+        commissionValue,
+        maxUsage: maxUsage ?? null,
         currentUsage: 0,
         validFrom: validFrom || null,
         validUntil: validUntil || null,
         isActive: "true",
-        appliesToAllTenants: String(appliesToAllTenants) === "false" ? "false" : "true",
+        appliesToAllTenants: String(appliesToAllTenants ?? "true") === "false" ? "false" : "true",
         marketingProfileId,
         createdByUserId: user.userId,
-        createdAt: today,
-        updatedAt: today,
+        createdAt: nowIso,
+        updatedAt: nowIso,
       })
       .returning();
 
@@ -254,16 +290,22 @@ referralRoutes.post("/", requireRole(["superadmin"]), async (c) => {
 });
 
 /**
- * Detail satu kode referral
+ * Detail satu kode referral (Superadmin atau pemilik marketing)
  */
-referralRoutes.get("/:id", async (c) => {
+referralRoutes.get("/:id", requireRole(["superadmin", "marketing"]), async (c) => {
   try {
+    const user = getUser(c);
     const id = c.req.param("id");
     if (!id) return c.json({ success: false, message: "ID kode referral diperlukan" }, 400);
     const [found] = await db.select().from(referralCodes).where(eq(referralCodes.id, id));
 
     if (!found) {
       return c.json({ success: false, message: "Kode referral tidak ditemukan" }, 404);
+    }
+    if (user.role === "marketing") {
+      const [profile] = await db.select({ id: marketingProfiles.id }).from(marketingProfiles).where(eq(marketingProfiles.userId, user.userId));
+      const owned = (profile && found.marketingProfileId === profile.id) || found.createdByUserId === user.userId;
+      if (!owned) return c.json({ success: false, message: "Akses ditolak" }, 403);
     }
 
     return c.json({ success: true, data: found });
@@ -288,27 +330,42 @@ referralRoutes.put("/:id", requireRole(["superadmin"]), async (c) => {
       return c.json({ success: false, message: "Kode referral tidak ditemukan" }, 404);
     }
 
-    // Guard: marketing hanya boleh edit kodenya sendiri
     if (user.role === "marketing" && existing.createdByUserId !== user.userId) {
       return c.json({ success: false, message: "Akses ditolak" }, 403);
     }
 
-    const updates: Partial<typeof referralCodes.$inferInsert> = {
-      name: body.name !== undefined ? String(body.name).trim() : existing.name,
+    const normalized = referralInputSchema.safeParse({
+      code: existing.code,
+      name: body.name !== undefined ? String(body.name) : existing.name,
       description: body.description !== undefined ? body.description : existing.description,
       discountType: body.discountType ?? existing.discountType,
-      discountValue:
-        body.discountValue !== undefined ? Number(body.discountValue) : existing.discountValue,
+      discountValue: body.discountValue !== undefined ? Number(body.discountValue) : existing.discountValue,
       commissionType: body.commissionType ?? existing.commissionType,
-      commissionValue:
-        body.commissionValue !== undefined ? Number(body.commissionValue) : existing.commissionValue,
+      commissionValue: body.commissionValue !== undefined ? Number(body.commissionValue) : existing.commissionValue,
       maxUsage: body.maxUsage !== undefined ? (body.maxUsage ? Number(body.maxUsage) : null) : existing.maxUsage,
-      validFrom: body.validFrom !== undefined ? body.validFrom : existing.validFrom,
-      validUntil: body.validUntil !== undefined ? body.validUntil : existing.validUntil,
-      isActive: body.isActive !== undefined ? String(body.isActive) : existing.isActive,
+      validFrom: body.validFrom !== undefined ? (body.validFrom || null) : existing.validFrom,
+      validUntil: body.validUntil !== undefined ? (body.validUntil || null) : existing.validUntil,
+      isActive: body.isActive !== undefined ? body.isActive : existing.isActive,
+      appliesToAllTenants: body.appliesToAllTenants !== undefined ? body.appliesToAllTenants : existing.appliesToAllTenants,
+    });
+    if (!normalized.success) {
+      return c.json({ success: false, message: normalized.error.issues[0].message }, 400);
+    }
+
+    const updates: Partial<typeof referralCodes.$inferInsert> = {
+      name: normalized.data.name,
+      description: normalized.data.description ? normalized.data.description.trim() : null,
+      discountType: normalized.data.discountType,
+      discountValue: normalized.data.discountValue,
+      commissionType: normalized.data.commissionType,
+      commissionValue: normalized.data.commissionValue,
+      maxUsage: normalized.data.maxUsage ?? null,
+      validFrom: normalized.data.validFrom ?? null,
+      validUntil: normalized.data.validUntil ?? null,
+      isActive: body.isActive !== undefined ? (String(body.isActive) === "false" ? "false" : "true") : existing.isActive,
       appliesToAllTenants:
         body.appliesToAllTenants !== undefined
-          ? String(body.appliesToAllTenants)
+          ? (String(body.appliesToAllTenants) === "false" ? "false" : "true")
           : existing.appliesToAllTenants,
       updatedAt: new Date().toISOString(),
     };
@@ -333,9 +390,19 @@ referralRoutes.delete("/:id", requireRole(["superadmin"]), async (c) => {
   try {
     const id = c.req.param("id");
     if (!id) return c.json({ success: false, message: "ID kode referral diperlukan" }, 400);
-    await db.delete(referralCodeTenants).where(eq(referralCodeTenants.referralCodeId, id));
-    await db.delete(referralEvents).where(eq(referralEvents.referralCodeId, id));
-    await db.delete(referralCodes).where(eq(referralCodes.id, id));
+    const [assigned] = await db.select({ id: referralAssignments.id }).from(referralAssignments).where(eq(referralAssignments.referralCodeId, id)).limit(1);
+    const [invoiced] = await db.select({ id: subscriptionInvoices.id }).from(subscriptionInvoices).where(eq(subscriptionInvoices.referralCodeId, id)).limit(1);
+    if (assigned || invoiced) {
+      return c.json({
+        success: false,
+        message: "Kode referral sudah dipakai oleh Owner/invoice; nonaktifkan saja agar riwayat transaksi tetap utuh.",
+      }, 409);
+    }
+    await db.transaction(async (tx) => {
+      await tx.delete(referralCodeTenants).where(eq(referralCodeTenants.referralCodeId, id));
+      await tx.delete(referralEvents).where(eq(referralEvents.referralCodeId, id));
+      await tx.delete(referralCodes).where(eq(referralCodes.id, id));
+    });
 
     return c.json({ success: true, message: "Kode referral berhasil dihapus" });
   } catch (err: any) {
@@ -346,13 +413,19 @@ referralRoutes.delete("/:id", requireRole(["superadmin"]), async (c) => {
 /**
  * Statistik performa kode referral (clicks, signups, revenue, commission)
  */
-referralRoutes.get("/:id/stats", async (c) => {
+referralRoutes.get("/:id/stats", requireRole(["superadmin", "marketing"]), async (c) => {
   try {
+    const user = getUser(c);
     const id = c.req.param("id");
     if (!id) return c.json({ success: false, message: "ID kode referral diperlukan" }, 400);
     const [code] = await db.select().from(referralCodes).where(eq(referralCodes.id, id));
     if (!code) {
       return c.json({ success: false, message: "Kode referral tidak ditemukan" }, 404);
+    }
+    if (user.role === "marketing") {
+      const [profile] = await db.select({ id: marketingProfiles.id }).from(marketingProfiles).where(eq(marketingProfiles.userId, user.userId));
+      const owned = (profile && code.marketingProfileId === profile.id) || code.createdByUserId === user.userId;
+      if (!owned) return c.json({ success: false, message: "Akses ditolak" }, 403);
     }
 
     const events = await db
@@ -368,7 +441,7 @@ referralRoutes.get("/:id/stats", async (c) => {
 
     for (const ev of events) {
       if (ev.eventType === "click") clicks++;
-      if (ev.eventType === "signup") signups++;
+      if (ev.eventType === "signup" || ev.eventType === "owner_assigned") signups++;
       if (ev.eventType === "subscription_payment" && ev.metadata) {
         try {
           const meta = JSON.parse(ev.metadata);

@@ -104,6 +104,7 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
   const [adjustmentAmount, setAdjustmentAmount] = useState("");
   const [commissionCorrection, setCommissionCorrection] = useState("0");
   const [adjustmentNotes, setAdjustmentNotes] = useState("");
+  const [revokeEntitlement, setRevokeEntitlement] = useState(false);
   const [adjustmentBusy, setAdjustmentBusy] = useState(false);
 
   const openReviewModal = (inv: SubscriptionInvoice) => {
@@ -118,6 +119,7 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
     setAdjustmentKey(crypto.randomUUID());
     setAdjustmentAmount(String(inv.finalAmount));
     setCommissionCorrection("0");
+    setRevokeEntitlement(inv.activationStatus === "active");
     setAdjustmentNotes("");
   };
 
@@ -144,11 +146,18 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [gatewayEnabled, setGatewayEnabled] = useState(false);
+  const [premiumComingSoon, setPremiumComingSoon] = useState<boolean>(ACCOUNT_TIERS.premium.isComingSoon);
   const [checkingGateway, setCheckingGateway] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     api.get<{ success: boolean; data: { enabled: boolean } }>("/api/payments/midtrans/config", { signal: controller.signal })
       .then(res => { if (!controller.signal.aborted && res.success) setGatewayEnabled(res.data.enabled); }).catch(() => {});
+    api.get<{ success: boolean; meta?: { premiumComingSoon?: boolean } }>("/api/plans/public", { signal: controller.signal })
+      .then(res => {
+        if (!controller.signal.aborted && res.meta && typeof res.meta.premiumComingSoon === "boolean") {
+          setPremiumComingSoon(res.meta.premiumComingSoon);
+        }
+      }).catch(() => {});
     return () => controller.abort();
   }, []);
   const checkGateway = async (invoice: SubscriptionInvoice) => {
@@ -580,14 +589,24 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
                             </>
                           )}
                           {inv.status === "review_required" && (
-                            <button
-                              type="button"
-                              disabled={reopeningId === inv.id}
-                              className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                              onClick={() => void reopenInvoice(inv)}
-                            >
-                              {reopeningId === inv.id ? "Membuka..." : "Buka 24 Jam"}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={reopeningId === inv.id}
+                                className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                onClick={() => void reopenInvoice(inv)}
+                              >
+                                {reopeningId === inv.id ? "Membuka..." : "Buka 24 Jam"}
+                              </button>
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold cursor-pointer"
+                                onClick={() => openReviewModal(inv)}
+                              >
+                                <ShieldCheck className="w-3 h-3" />
+                                <span>Tinjau</span>
+                              </button>
+                            </>
                           )}
                           <button
                             type="button"
@@ -996,9 +1015,9 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
                   <option value="pro">Pro (Paket Aktif)</option>
                   <option
                     value="premium"
-                    disabled={ACCOUNT_TIERS.premium.isComingSoon && reviewing.entitlementTier !== "premium"}
+                    disabled={premiumComingSoon && reviewing.entitlementTier !== "premium"}
                   >
-                    {ACCOUNT_TIERS.premium.isComingSoon && reviewing.entitlementTier !== "premium"
+                    {premiumComingSoon && reviewing.entitlementTier !== "premium"
                       ? "Premium (Segera Hadir)"
                       : "Premium"}
                   </option>
@@ -1061,6 +1080,7 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
                       amount: Number(adjustmentAmount),
                       commissionAmount: Number(commissionCorrection),
                       type: "refund",
+                      revokeEntitlement: adjusting.activationStatus === "active" ? revokeEntitlement : false,
                       notes: adjustmentNotes,
                     },
                   );
@@ -1102,6 +1122,17 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
                   />
                 </label>
               </div>
+              {adjusting.activationStatus === "active" && (
+                <label className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs text-rose-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={revokeEntitlement}
+                    onChange={(e) => setRevokeEntitlement(e.target.checked)}
+                    className="mt-0.5 rounded text-rose-600 focus:ring-rose-500"
+                  />
+                  <span>Cabut/kembalikan masa aktif langganan Owner jika nominal refund penuh (rekomendasi untuk pembatalan transaksi aktif).</span>
+                </label>
+              )}
               <label className="block text-xs font-semibold text-zinc-700">
                 Catatan &amp; Referensi Transfer
                 <textarea

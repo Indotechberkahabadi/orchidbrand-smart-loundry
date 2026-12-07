@@ -177,24 +177,26 @@ export function getFloatingPanelRect(
   mascotSize = 56,
   insets: ViewportInsets = getDockInsets()
 ): FloatingPanelRect {
-  const margin = viewportWidth < 640 ? 12 : 16;
-  const topSafe = viewportWidth < 640 ? 12 : 68;
+  if (isExpanded) {
+    return {
+      left: 0,
+      top: 0,
+      width: Math.max(0, viewportWidth),
+      height: Math.max(0, viewportHeight),
+      transformOrigin: "center",
+    };
+  }
+
+  const isMobile = viewportWidth < 640;
+  const margin = isMobile ? 12 : 16;
+  const topSafe = isMobile ? margin : insets.top + 4;
   const leftMargin = insets.left + margin;
   const rightMargin = insets.right + margin;
-  const availableWidth = viewportWidth - leftMargin - rightMargin;
+  const availableWidth = Math.max(0, viewportWidth - leftMargin - rightMargin);
+  const availableHeight = Math.max(0, viewportHeight - topSafe - margin);
 
-  const targetWidth = viewportWidth < 640
-    ? availableWidth
-    : isExpanded
-    ? Math.min(480, availableWidth)
-    : Math.min(392, availableWidth);
-
-  const maxAvailableHeight = Math.max(320, viewportHeight - topSafe - margin);
-  const targetHeight = viewportWidth < 640
-    ? Math.min(Math.round(viewportHeight * 0.78), maxAvailableHeight)
-    : isExpanded
-    ? Math.min(680, maxAvailableHeight)
-    : Math.min(540, maxAvailableHeight);
+  const targetWidth = isMobile ? availableWidth : Math.min(392, availableWidth);
+  const targetHeight = Math.min(isMobile ? Math.round(viewportHeight * 0.78) : 540, availableHeight);
 
   const mascot = getMascotCoords(dock, viewportWidth, viewportHeight, mascotSize, insets);
 
@@ -202,7 +204,7 @@ export function getFloatingPanelRect(
   let top = viewportHeight - targetHeight - margin;
   let transformOrigin = "bottom right";
 
-  if (viewportWidth < 640) {
+  if (isMobile) {
     // On mobile, anchor near bottom or top depending on mascot edge for comfortable thumb reach
     left = leftMargin;
     top = dock.edge === "top"

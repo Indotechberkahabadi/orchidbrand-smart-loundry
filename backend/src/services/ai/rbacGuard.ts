@@ -344,12 +344,13 @@ export function sanitizeResponseForRole(reply: string, role: string): string {
     return reply;
   }
 
-  // Hapus action tag superadmin dari pengguna non-superadmin
+  // Hapus action tag superadmin dari pengguna non-superadmin (kecuali menu marketing/referral untuk role marketing)
+  const adminOnlyTargets =
+    normalizedRole === "marketing"
+      ? "tenants|users|signups|plans|invoices|settings_platform|logs"
+      : "tenants|users|signups|plans|invoices|marketing|referral_codes|settings_platform|logs";
   let cleaned = reply
-    .replace(
-      /\[ACTION:NAVIGATE:(tenants|users|signups|plans|invoices|marketing|referral_codes|settings_platform|logs)\]/g,
-      ""
-    )
+    .replace(new RegExp(`\\[ACTION:NAVIGATE:(${adminOnlyTargets})\\]`, "g"), "")
     .trim();
 
   const isStaff =
@@ -387,5 +388,15 @@ export function sanitizeResponseForRole(reply: string, role: string): string {
     return cleaned;
   }
 
-  return reply;
+  if (normalizedRole === "marketing") {
+    return cleaned
+      .replace(
+        /\[ACTION:(NAVIGATE|OPEN_MODAL):(overview|orders|customers|settings|cashflow|subscription|reports|finance|services|whatsapp|expense|open_shift|close_shift)\]/g,
+        ""
+      )
+      .replace(/\[ACTION:(COPY_PROMO_WA|CREATE_PROMO_SERVICE):[^\]]*\]/g, "")
+      .trim();
+  }
+
+  return cleaned;
 }

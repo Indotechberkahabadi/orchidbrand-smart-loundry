@@ -23,9 +23,10 @@ interface MessageBubbleProps {
   onCancelPromoConfirm: () => void;
   onRetry?: (prompt: string) => void;
   disabled?: boolean;
+  isExpanded?: boolean;
 }
 
-function renderInlineStyles(text: string, isUser: boolean): React.ReactNode[] {
+function renderInlineStyles(text: string, isUser: boolean, isExpanded = false): React.ReactNode[] {
   const parts = text.split(/(\*\*.*?\*\*|`[^`]+`)/g);
   return parts.map((part, i) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
@@ -42,7 +43,9 @@ function renderInlineStyles(text: string, isUser: boolean): React.ReactNode[] {
       return (
         <code
           key={i}
-          className={`px-1 py-0.5 rounded text-[11px] font-mono ${
+          className={`px-1 py-0.5 rounded font-mono ${
+            isExpanded ? "text-xs" : "text-[11px]"
+          } ${
             isUser
               ? "bg-white/20 text-white"
               : "bg-slate-200/80 text-slate-900"
@@ -70,29 +73,44 @@ function renderInlineStyles(text: string, isUser: boolean): React.ReactNode[] {
   });
 }
 
-function renderFormattedText(content: string, isUser: boolean): React.ReactNode {
+function renderFormattedText(content: string, isUser: boolean, isExpanded = false): React.ReactNode {
   const lines = content.split("\n");
   return lines.map((line, idx) => {
     const trimmed = line.trim();
 
     if (trimmed.startsWith("# ")) {
       return (
-        <h4 key={idx} className={`font-bold mt-2.5 mb-1 text-[13px] ${isUser ? "text-white" : "text-slate-900"}`}>
-          {renderInlineStyles(trimmed.substring(2), isUser)}
+        <h4
+          key={idx}
+          className={`font-bold mt-2.5 mb-1 ${isExpanded ? "text-base" : "text-[13px]"} ${
+            isUser ? "text-white" : "text-slate-900"
+          }`}
+        >
+          {renderInlineStyles(trimmed.substring(2), isUser, isExpanded)}
         </h4>
       );
     }
     if (trimmed.startsWith("## ")) {
       return (
-        <h5 key={idx} className={`font-bold mt-2 mb-1 text-xs ${isUser ? "text-white" : "text-slate-900"}`}>
-          {renderInlineStyles(trimmed.substring(3), isUser)}
+        <h5
+          key={idx}
+          className={`font-bold mt-2 mb-1 ${isExpanded ? "text-sm" : "text-xs"} ${
+            isUser ? "text-white" : "text-slate-900"
+          }`}
+        >
+          {renderInlineStyles(trimmed.substring(3), isUser, isExpanded)}
         </h5>
       );
     }
     if (trimmed.startsWith("### ")) {
       return (
-        <h6 key={idx} className={`font-semibold mt-1.5 mb-0.5 text-xs ${isUser ? "text-white" : "text-slate-900"}`}>
-          {renderInlineStyles(trimmed.substring(4), isUser)}
+        <h6
+          key={idx}
+          className={`font-semibold mt-1.5 mb-0.5 ${isExpanded ? "text-sm" : "text-xs"} ${
+            isUser ? "text-white" : "text-slate-900"
+          }`}
+        >
+          {renderInlineStyles(trimmed.substring(4), isUser, isExpanded)}
         </h6>
       );
     }
@@ -100,7 +118,7 @@ function renderFormattedText(content: string, isUser: boolean): React.ReactNode 
       return (
         <div key={idx} className="flex items-start gap-1.5 my-0.5 ml-1.5">
           <span className={`${isUser ? "text-blue-100" : "text-blue-600"} font-bold shrink-0`}>•</span>
-          <span>{renderInlineStyles(trimmed.substring(2), isUser)}</span>
+          <span>{renderInlineStyles(trimmed.substring(2), isUser, isExpanded)}</span>
         </div>
       );
     }
@@ -112,7 +130,7 @@ function renderFormattedText(content: string, isUser: boolean): React.ReactNode 
             <span className={`${isUser ? "text-blue-100" : "text-blue-700"} font-semibold shrink-0 tabular-nums`}>
               {match[1]}
             </span>
-            <span>{renderInlineStyles(match[2], isUser)}</span>
+            <span>{renderInlineStyles(match[2], isUser, isExpanded)}</span>
           </div>
         );
       }
@@ -122,7 +140,7 @@ function renderFormattedText(content: string, isUser: boolean): React.ReactNode 
     }
     return (
       <p key={idx} className="my-0.5 leading-relaxed">
-        {renderInlineStyles(line, isUser)}
+        {renderInlineStyles(line, isUser, isExpanded)}
       </p>
     );
   });
@@ -139,24 +157,39 @@ export const MessageBubble = React.memo<MessageBubbleProps>(({
   onCancelPromoConfirm,
   onRetry,
   disabled = false,
+  isExpanded = false,
 }) => {
   const isUser = msg.role === "user";
 
   return (
-    <div className={`flex items-start gap-2 ${isUser ? "flex-row-reverse" : "flex-row"}`}>
+    <div className={`flex items-start ${isExpanded ? "gap-3" : "gap-2"} ${isUser ? "flex-row-reverse" : "flex-row"}`}>
       {isUser ? (
-        <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 bg-slate-700 text-white shadow-sm mt-0.5">
-          <User className="w-3.5 h-3.5" />
+        <div
+          className={`${
+            isExpanded ? "w-8 h-8" : "w-7 h-7"
+          } rounded-full flex items-center justify-center shrink-0 bg-slate-700 text-white shadow-sm mt-0.5`}
+        >
+          <User className={isExpanded ? "w-4 h-4" : "w-3.5 h-3.5"} />
         </div>
       ) : (
-        <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 bg-blue-50 border border-blue-200 shadow-sm mt-0.5">
-          <CleaniqueMascotAvatar size={22} mood={msg.isError ? "error" : "idle"} />
+        <div
+          className={`${
+            isExpanded ? "w-8 h-8" : "w-7 h-7"
+          } rounded-full flex items-center justify-center shrink-0 bg-blue-50 border border-blue-200 shadow-sm mt-0.5`}
+        >
+          <CleaniqueMascotAvatar size={isExpanded ? 24 : 22} mood={msg.isError ? "error" : "idle"} />
         </div>
       )}
 
-      <div className={`flex flex-col ${isUser ? "items-end" : "items-start"} max-w-[85%] min-w-0`}>
+      <div
+        className={`flex flex-col ${isUser ? "items-end" : "items-start"} ${
+          isExpanded ? (isUser ? "max-w-[75%]" : "max-w-[85%]") : "max-w-[85%]"
+        } min-w-0`}
+      >
         <div
-          className={`rounded-2xl px-3.5 py-2.5 text-xs shadow-sm break-words w-full ${
+          className={`rounded-2xl shadow-sm break-words w-full ${
+            isExpanded ? "px-4 py-3 text-sm" : "px-3.5 py-2.5 text-xs"
+          } ${
             isUser
               ? "bg-blue-600 text-white rounded-tr-sm"
               : msg.isError
@@ -171,7 +204,7 @@ export const MessageBubble = React.memo<MessageBubbleProps>(({
             </div>
           )}
 
-          {renderFormattedText(msg.cleanContent, isUser)}
+          {renderFormattedText(msg.cleanContent, isUser, isExpanded)}
 
           {msg.isError && msg.retryPrompt && onRetry && (
             <div className="mt-2 pt-2 border-t border-rose-200">
@@ -205,7 +238,9 @@ export const MessageBubble = React.memo<MessageBubbleProps>(({
                       type="button"
                       onClick={() => onExecuteAction(act, msg.id, actIdx)}
                       disabled={isCreating}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                        isExpanded ? "px-3.5 py-2 text-xs" : "px-3 py-1.5 text-[11px]"
+                      } ${
                         isCopy
                           ? isCopied
                             ? "bg-emerald-600 text-white border border-emerald-700 shadow-sm"

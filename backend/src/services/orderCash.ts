@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
-import { orderCashEntries, orderFinancialAudit, orders, shifts, tenants } from "../db/schema";
+import { orderCashEntries, orderFinancialAudit, orders, shifts, tenants, expenses } from "../db/schema";
 
 export const orderPaymentMethod = z.enum(["cash", "qris", "transfer", "ewallet"]);
 export const financialReason = z.string().trim().min(3).max(1000);
@@ -147,14 +147,19 @@ export async function shiftCashTotals(executor: OrderTransaction | typeof db, sh
     .where(and(eq(orderCashEntries.tenantId, shift.tenantId), eq(orderCashEntries.shiftId, shift.id)));
   const legacy = await executor.select().from(orders)
     .where(and(eq(orders.tenantId, shift.tenantId), eq(orders.paidShiftId, shift.id)));
+  const drawerExpenses = await executor.select().from(expenses)
+    .where(and(eq(expenses.tenantId, shift.tenantId), eq(expenses.shiftId, shift.id)));
   const persisted = new Set(entries.filter(entry => entry.kind === "receipt").map(entry => entry.orderId));
   const movements = entries.concat(legacy.flatMap(order => {
     const entry = persisted.has(order.id) ? undefined : legacyReceipt(order);
     return entry ? [entry] : [];
   }));
+  const orderCashNet = movements.reduce((sum, entry) =>
+    entry.method !== "cash" ? sum : sum + (entry.kind === "receipt" ? entry.amount : -entry.amount), 0);
+  const expenseCashNet = drawerExpenses.reduce((sum, exp) =>
+    exp.paymentMethod !== "cash" ? sum : sum + (exp.type === "income" ? exp.amount : -exp.amount), 0);
   return {
-    systemCashTotal: movements.reduce((sum, entry) =>
-      entry.method !== "cash" ? sum : sum + (entry.kind === "receipt" ? entry.amount : -entry.amount), 0),
+    systemCashTotal: orderCashNet + expenseCashNet,
     ordersCount: movements.filter(entry => entry.kind === "receipt" && entry.method === "cash").length,
   };
 }
@@ -191,6 +196,12 @@ export async function correctOrderCash(
       throw new OrderError("Waktu refund harus setelah pembayaran dan tidak boleh di masa depan.", 400);
     }
     if (input.method !== "cash" && input.shiftId) throw new OrderError("Refund transfer tidak memakai laci shift.", 400);
+    if (input.method === "cash" && !input.shiftId) {
+      const [branch] = await tx.select({ enableCashierShift: tenants.enableCashierShift }).from(tenants).where(eq(tenants.id, order.tenantId));
+      if (branch?.enableCashierShift !== "false") {
+        throw new OrderError("Pilih shift aktif saat pengembalian dana tunai ditarik dari laci.", 409);
+      }
+    }
     await preserveReceipt(tx, receipt);
     const drawer = input.shiftId ? await lockBranchShift(tx, input.shiftId, order.tenantId) : undefined;
     if (input.shiftId && (!drawer || drawer.status !== "open" || occurredAt < drawer.openedAt)) {
@@ -222,7 +233,6 @@ export async function correctOrderCash(
   });
   await tx.update(orders).set({
     paymentStatus: "paid", paymentMethod: entry.method, paidAt: occurredAt, paidShiftId: entry.shiftId,
-    totalAmount: input.amount,
   }).where(eq(orders.id, order.id));
   await auditOrder(tx, order, actor, input.action, input.reason,
     receipt || { paymentStatus: order.paymentStatus, paidAt: order.paidAt, amount: order.totalAmount }, entry);

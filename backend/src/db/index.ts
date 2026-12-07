@@ -165,6 +165,8 @@ export async function initPostgresTables() {
       );
     `;
     await client`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'expense';`;
+    await client`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS shift_id TEXT REFERENCES shifts(id);`;
+    await client`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS payment_method TEXT;`;
     await client`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS rent_duration_months DOUBLE PRECISION;`;
     await client`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS rent_start_date TEXT;`;
     await client`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS is_auto_generated TEXT NOT NULL DEFAULT 'false';`;
@@ -560,18 +562,30 @@ export async function initPostgresTables() {
     // Indexes (Idempotent)
     // ----------------------------------------------------
     await client`CREATE INDEX IF NOT EXISTS idx_referral_codes_code ON referral_codes(code);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_referral_codes_upper_code ON referral_codes(UPPER(code));`;
     await client`CREATE INDEX IF NOT EXISTS idx_referral_events_code ON referral_events(referral_code_id);`;
     await client`CREATE INDEX IF NOT EXISTS idx_signup_requests_email ON signup_requests(email);`;
     await client`CREATE INDEX IF NOT EXISTS idx_subscription_invoices_tenant ON subscription_invoices(tenant_id);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_subscription_invoices_user_created ON subscription_invoices(user_id, created_at);`;
     await client`CREATE INDEX IF NOT EXISTS idx_subscription_invoices_status ON subscription_invoices(status);`;
     await client`CREATE INDEX IF NOT EXISTS idx_wa_numbers_tenant ON wa_numbers(tenant_id);`;
     await client`CREATE INDEX IF NOT EXISTS idx_wa_numbers_session ON wa_numbers(session_key);`;
     await client`CREATE INDEX IF NOT EXISTS idx_wa_messages_tenant ON wa_messages(tenant_id);`;
     await client`CREATE INDEX IF NOT EXISTS idx_ai_messages_conv ON ai_messages(conversation_id);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_orders_tenant_created ON orders(tenant_id, created_at);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_orders_tenant_paid ON orders(tenant_id, paid_at);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_expenses_tenant_date ON expenses(tenant_id, expense_date);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_expenses_shift ON expenses(shift_id);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_shifts_tenant_status ON shifts(tenant_id, status);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_customers_tenant_phone ON customers(tenant_id, phone);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_services_tenant_status ON services(tenant_id, status);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_wa_logs_tenant_created ON wa_logs(tenant_id, created_at);`;
+    await client`CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);`;
 
     await migrateProductionV1(client);
     await migrateInvoiceLifecycle(client);
     await migrateOrderCash(client);
+    await client`CREATE INDEX IF NOT EXISTS idx_order_cash_entries_order ON order_cash_entries(order_id);`;
     console.log("✅ PostgreSQL tables verified/initialized successfully (including v2.0 modules)");
   } catch (err: any) {
     console.error("PostgreSQL initialization failed");

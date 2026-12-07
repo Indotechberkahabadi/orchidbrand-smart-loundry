@@ -1,4 +1,5 @@
 import { User } from "../types";
+import { addBusinessDays, businessDateKey, WIB_TIME_ZONE } from "./businessDate";
 
 export interface UserActiveStatus {
   isActive: boolean;
@@ -24,7 +25,7 @@ export function checkUserActiveStatus(user: User | null | undefined): UserActive
       isExpired: false,
       isInactiveStatus: true,
       daysRemaining: 0,
-      formattedExpiry: "—",
+      formattedExpiry: "-",
       statusBadge: {
         label: "Belum Login",
         className: "bg-zinc-100 text-zinc-600 border-zinc-200",
@@ -73,24 +74,38 @@ export function checkUserActiveStatus(user: User | null | undefined): UserActive
     };
   }
 
-  // Pegawai / Staff Kasir Outlet (tidak memerlukan langganan personal, mengikuti status akun & outlet)
+  // Pegawai / Staff Kasir Outlet (mengikuti status akun + masa aktif Owner/cabang)
   if (user.role === "staff") {
     const isInactive = user.status === "inactive";
+    const staffExpired = user.isExpired === true;
+    let staffDays = 99999;
+    let staffExpiry = "Pegawai Outlet";
+    if (user.subscriptionUntil) {
+      const expKey = businessDateKey(user.subscriptionUntil);
+      const todayKey = businessDateKey(new Date());
+      if (expKey && /^\d{4}-\d{2}-\d{2}$/.test(expKey)) {
+        staffDays = Math.round((Date.parse(`${expKey}T00:00:00Z`) - Date.parse(`${todayKey}T00:00:00Z`)) / 86400000);
+        staffExpiry = new Intl.DateTimeFormat("id-ID", { timeZone: WIB_TIME_ZONE, day: "numeric", month: "long", year: "numeric" }).format(new Date(`${expKey}T00:00:00+07:00`));
+      }
+    }
+    const staffActive = !isInactive && !staffExpired;
     return {
-      isActive: !isInactive,
-      isExpired: false,
+      isActive: staffActive,
+      isExpired: staffExpired,
       isInactiveStatus: isInactive,
-      daysRemaining: 99999,
-      formattedExpiry: "Pegawai Outlet",
+      daysRemaining: staffDays,
+      formattedExpiry: staffExpiry,
       statusBadge: {
-        label: isInactive ? "Nonaktif" : "Aktif",
-        className: isInactive
+        label: isInactive ? "Nonaktif" : staffExpired ? "Kedaluwarsa" : "Aktif",
+        className: isInactive || staffExpired
           ? "bg-rose-50 text-rose-800 border-rose-200"
           : "bg-emerald-50 text-emerald-800 border-emerald-200",
-        dotColor: isInactive ? "bg-rose-500" : "bg-emerald-500",
+        dotColor: isInactive || staffExpired ? "bg-rose-500" : "bg-emerald-500",
         description: isInactive
           ? "Akun kasir/staf dinonaktifkan oleh owner"
-          : "Akun operasional staf kasir aktif",
+          : staffExpired
+            ? "Langganan Owner berakhir; hubungi Owner untuk perpanjangan"
+            : "Akun operasional staf kasir aktif",
       },
     };
   }
@@ -101,21 +116,21 @@ export function checkUserActiveStatus(user: User | null | undefined): UserActive
   let formattedExpiry = user.tier === "free" ? "Akun Free (Belum Berlangganan)" : "Tidak Ditentukan";
 
   if (user.subscriptionUntil) {
-    // Gunakan batas akhir hari (23:59:59) untuk tanggal yang tertera
-    const expDate = new Date(`${user.subscriptionUntil}T23:59:59`);
-    if (!isNaN(expDate.getTime())) {
-      const now = new Date();
-      const diffMs = expDate.getTime() - now.getTime();
-      daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-      if (diffMs < 0) {
+    const expKey = businessDateKey(user.subscriptionUntil);
+    const todayKey = businessDateKey(new Date());
+    if (expKey && /^\d{4}-\d{2}-\d{2}$/.test(expKey)) {
+      const diffMs = Date.parse(`${expKey}T00:00:00Z`) - Date.parse(`${todayKey}T00:00:00Z`);
+      daysRemaining = Math.round(diffMs / 86400000);
+      if (daysRemaining < 0) {
         isExpired = true;
       }
 
       formattedExpiry = new Intl.DateTimeFormat("id-ID", {
+        timeZone: WIB_TIME_ZONE,
         day: "numeric",
         month: "long",
         year: "numeric",
-      }).format(expDate);
+      }).format(new Date(`${expKey}T00:00:00+07:00`));
     }
   } else {
     // Tanpa masa aktif langganan -> terhitung free / belum aktif
@@ -191,25 +206,17 @@ export function calculateExtendedDate(
   formattedNewDate: string;
 } {
   const days = Number(daysToAdd) || 0;
-  let baseDate = new Date();
-  let isFromCurrent = false;
-
-  if (currentSubscriptionUntil) {
-    const currentExp = new Date(`${currentSubscriptionUntil}T23:59:59`);
-    if (!isNaN(currentExp.getTime()) && currentExp > new Date()) {
-      baseDate = new Date(currentSubscriptionUntil);
-      isFromCurrent = true;
-    }
-  }
-
-  baseDate.setDate(baseDate.getDate() + days);
-  const newDateStr = baseDate.toISOString().slice(0, 10);
+  const todayKey = businessDateKey(new Date());
+  const currentKey = currentSubscriptionUntil ? businessDateKey(currentSubscriptionUntil) : "";
+  const isFromCurrent = Boolean(currentKey && /^\d{4}-\d{2}-\d{2}$/.test(currentKey) && currentKey >= todayKey);
+  const newDateStr = addBusinessDays(isFromCurrent ? currentKey : todayKey, days);
 
   const formattedNewDate = new Intl.DateTimeFormat("id-ID", {
+    timeZone: WIB_TIME_ZONE,
     day: "numeric",
     month: "long",
     year: "numeric",
-  }).format(baseDate);
+  }).format(new Date(`${newDateStr}T00:00:00+07:00`));
 
   return {
     newDateStr,
@@ -237,14 +244,16 @@ export function getAdminWhatsAppUrl(
 ): string {
   const cleanPhone = adminPhone.replace(/[^0-9]/g, "").replace(/^0/, "62");
   const userName = user.name || "Pengguna Laundry";
-  const userEmail = user.email || "—";
+  const userEmail = user.email || "-";
   const outletName = user.tenantName || "Cabang Laundry";
-  const expDateStr = user.subscriptionUntil
+  const expKey = user.subscriptionUntil ? businessDateKey(user.subscriptionUntil) : "";
+  const expDateStr = expKey && /^\d{4}-\d{2}-\d{2}$/.test(expKey)
     ? new Intl.DateTimeFormat("id-ID", {
+        timeZone: WIB_TIME_ZONE,
         day: "numeric",
         month: "long",
         year: "numeric",
-      }).format(new Date(`${user.subscriptionUntil}T23:59:59`))
+      }).format(new Date(`${expKey}T00:00:00+07:00`))
     : "Sudah Berakhir";
 
   const message =

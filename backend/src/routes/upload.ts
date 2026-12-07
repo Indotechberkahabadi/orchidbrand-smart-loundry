@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { requireRole } from "../middleware/rbac";
 import { authMiddleware, getUser } from "../middleware/auth";
 import { saveUploadedFile } from "../services/storageService";
+import { today } from "../utils/date";
 
 const upload = new Hono();
 
@@ -44,7 +45,10 @@ upload.post("/", bodyLimit({ maxSize: 6 * 1024 * 1024 }), authMiddleware, requir
 
     const actor = getUser(c);
     const [owner] = await db.select().from(users).where(eq(users.id, actor.userId));
-    if (actor.role !== "superadmin" && category !== "payments" && (!owner?.subscriptionUntil || owner.subscriptionUntil < new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date()))) {
+    if (actor.role !== "superadmin" && (!owner || owner.status !== "active" || owner.archivedAt || owner.suspendedAt)) {
+      return c.json({ success: false, message: "Akun tidak aktif untuk mengunggah berkas" }, 403);
+    }
+    if (actor.role !== "superadmin" && category !== "payments" && (!owner?.subscriptionUntil || owner.subscriptionUntil < today())) {
       return c.json({ success: false, message: "Langganan aktif diperlukan" }, 403);
     }
     const saved = await saveUploadedFile(file, category);

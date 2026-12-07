@@ -54,6 +54,26 @@ export function SubscriptionPaymentPanel({ invoice, destination, adminPhone, gat
   const deadline = invoice?.expiresAt ? Date.parse(invoice.expiresAt) : NaN;
   const payable = !!invoice && ["unpaid", "rejected"].includes(invoice.status) &&
     Number.isSafeInteger(invoice.finalAmount) && invoice.finalAmount > 0 && deadline > Date.now();
+  const isZeroPayable = !!invoice && ["unpaid", "rejected"].includes(invoice.status) &&
+    invoice.finalAmount === 0 && deadline > Date.now();
+  const [confirmingZero, setConfirmingZero] = useState(false);
+  const confirmZero = async () => {
+    if (!invoiceId) return;
+    setConfirmingZero(true);
+    setError(null);
+    try {
+      const res = await api.post<{ success: boolean; message?: string }>(
+        `/api/subscription/invoices/${encodeURIComponent(invoiceId)}/confirm-zero`,
+        {},
+      );
+      if (!res.success) throw new Error(res.message || "Konfirmasi gagal");
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Konfirmasi Rp 0 gagal");
+    } finally {
+      setConfirmingZero(false);
+    }
+  };
   const methods = [
     { id: "ewallet" as const, label: /^go\s*pay$/i.test(destination?.ewalletName?.trim() || "") ? "Kirim GoPay" : destination?.ewalletName?.trim() || "E-Wallet", icon: Wallet, available: !!destination?.ewalletNumber?.trim() },
     { id: "qris" as const, label: "QRIS", icon: QrCode, available: !!destination?.qrisInfo },
@@ -175,7 +195,20 @@ export function SubscriptionPaymentPanel({ invoice, destination, adminPhone, gat
 
           {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
 
-          {!payable ? (
+          {!payable && isZeroPayable ? (
+            <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+              <p className="text-sm font-semibold text-emerald-950">Tagihan Rp 0 (Gratis / Diskon Penuh)</p>
+              <p className="text-xs text-emerald-900">Tidak memerlukan transfer bank atau QRIS. Aktifkan langsung masa berlaku langganan ini.</p>
+              <button
+                type="button"
+                disabled={confirmingZero || busy}
+                onClick={confirmZero}
+                className="min-h-10 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {confirmingZero ? "Mengaktifkan…" : "Konfirmasi & Aktifkan Rp 0"}
+              </button>
+            </div>
+          ) : !payable ? (
             <div className="space-y-2">
               <div role="status" className="space-y-1 text-sm text-zinc-700">
                 {pending ? (

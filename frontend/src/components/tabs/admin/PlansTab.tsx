@@ -3,8 +3,12 @@ import { Plus, Edit2, Trash2, CheckCircle2, XCircle, RefreshCw } from "lucide-re
 import { api } from "../../../utils/api";
 import { Plan } from "../../../types";
 import { PlanFormModal } from "./PlanFormModal";
+import { useToast } from "../../common/ToastContext";
+import { useConfirm } from "../../common/ConfirmContext";
 
 export const PlansTab: React.FC = () => {
+  const toast = useToast();
+  const confirm = useConfirm();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -39,13 +43,25 @@ export const PlansTab: React.FC = () => {
   };
 
   const handleDelete = async (plan: Plan) => {
-    if (!confirm(`Hapus paket '${plan.name}'?`)) return;
+    const ok = await confirm({
+      title: "Hapus Paket Langganan?",
+      description: `Paket '${plan.name}' akan dihapus permanen jika belum memiliki riwayat tagihan.`,
+      confirmText: "Ya, Hapus",
+      cancelText: "Batal",
+      variant: "danger",
+    });
+    if (!ok) return;
 
     try {
-      await api.delete(`/api/plans/${plan.id}`);
+      const res = await api.delete<{ success: boolean; message?: string }>(`/api/plans/${plan.id}`);
+      if (res && !res.success) {
+        toast.error("Gagal Menghapus Paket", res.message || "Paket tidak dapat dihapus.");
+        return;
+      }
+      toast.success("Paket Dihapus", `Paket ${plan.name} berhasil dihapus.`);
       fetchPlans();
     } catch (err: any) {
-      alert(err.message || "Gagal menghapus paket");
+      toast.error("Gagal Menghapus Paket", err.message || "Gagal menghapus paket.");
     }
   };
 

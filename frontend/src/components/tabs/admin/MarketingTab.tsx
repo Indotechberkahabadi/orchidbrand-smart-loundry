@@ -58,7 +58,6 @@ export const MarketingTab: React.FC<MarketingTabProps> = ({ currentUser, autoOpe
     fetchWithdrawals,
     requestWithdrawal,
     updateWithdrawalStatus,
-    syncBalances,
     createProfile,
     updateProfile,
     updateCommissionStatus,

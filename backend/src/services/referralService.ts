@@ -10,6 +10,7 @@ import {
 } from "../db/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { newId } from "../utils/id";
+import { today } from "../utils/date";
 import { applyDiscount, calculateCommission, roundRupiah } from "../utils/money";
 
 export interface ReferralValidationResult {
@@ -51,7 +52,7 @@ export async function validateCode(
     return { valid: false, message: "Kode referral sudah tidak aktif" };
   }
 
-  const todayIso = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  const todayIso = today(); // YYYY-MM-DD WIB
 
   if (code.validFrom && todayIso < code.validFrom) {
     return { valid: false, message: `Kode referral baru berlaku mulai tanggal ${code.validFrom}` };
@@ -211,6 +212,20 @@ export async function recordCommission(params: {
 
   commissionAmount = Math.min(roundRupiah(baseAmount), commissionAmount);
   if (commissionAmount <= 0) return null;
+
+  if (subscriptionInvoiceId) {
+    const [existingComm] = await executor
+      .select({ id: marketingCommissions.id, commissionAmount: marketingCommissions.commissionAmount })
+      .from(marketingCommissions)
+      .where(eq(marketingCommissions.subscriptionInvoiceId, subscriptionInvoiceId))
+      .limit(1);
+    if (existingComm) {
+      return {
+        commissionId: existingComm.id,
+        commissionAmount: existingComm.commissionAmount,
+      };
+    }
+  }
 
   const commissionId = newId("comm");
   await executor.insert(marketingCommissions).values({

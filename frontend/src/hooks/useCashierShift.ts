@@ -1,8 +1,10 @@
 import { useState, useCallback, useEffect } from "react";
 import { CashierShift } from "../types";
 import { authHeaders } from "../utils/api";
+import { useToast } from "../components/common/ToastContext";
 
 export function useCashierShift(tenantId: string | null, userId: string | null) {
+  const toast = useToast();
   const [currentShift, setCurrentShift] = useState<CashierShift | null>(null);
   const [loading, setLoading] = useState(false);
   const [history, setHistory] = useState<CashierShift[]>([]);
@@ -38,7 +40,7 @@ export function useCashierShift(tenantId: string | null, userId: string | null) 
 
   const openShift = useCallback(async (startingCash: number, notes?: string) => {
     if (!tenantId || !userId) {
-      alert("Tenant atau Pengguna belum teridentifikasi");
+      toast.warning("Shift Tidak Siap", "Tenant atau pengguna belum teridentifikasi.");
       return false;
     }
 
@@ -59,20 +61,20 @@ export function useCashierShift(tenantId: string | null, userId: string | null) 
         setCurrentShift(json.data);
         return true;
       } else {
-        alert(json.message || "Gagal membuka shift kasir");
+        toast.error("Gagal Membuka Shift", json.message || "Gagal membuka shift kasir.");
         return false;
       }
     } catch (err: any) {
-      alert("Terjadi kesalahan jaringan saat membuka shift: " + err.message);
+      toast.error("Kesalahan Jaringan", "Gagal membuka shift: " + err.message);
       return false;
     } finally {
       setLoading(false);
     }
-  }, [tenantId, userId]);
+  }, [tenantId, userId, toast]);
 
   const closeShift = useCallback(async (actualCashTotal: number, notes?: string) => {
     if (!currentShift) {
-      alert("Tidak ada shift aktif yang dapat ditutup");
+      toast.warning("Shift Tidak Ditemukan", "Tidak ada shift aktif yang dapat ditutup.");
       return false;
     }
 
@@ -92,16 +94,16 @@ export function useCashierShift(tenantId: string | null, userId: string | null) 
         setCurrentShift(null);
         return json.data;
       } else {
-        alert(json.message || "Gagal menutup shift kasir");
+        toast.error("Gagal Menutup Shift", json.message || "Gagal menutup shift kasir.");
         return false;
       }
     } catch (err: any) {
-      alert("Terjadi kesalahan jaringan saat menutup shift: " + err.message);
+      toast.error("Kesalahan Jaringan", "Gagal menutup shift: " + err.message);
       return false;
     } finally {
       setLoading(false);
     }
-  }, [currentShift]);
+  }, [currentShift, toast]);
 
   const fetchShiftHistory = useCallback(async (tId?: string) => {
     const targetTenant = tId || tenantId;

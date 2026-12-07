@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "../db";
 import { paymentAttempts, platformSettings, storedFiles, subscriptionInvoices, tenants, users } from "../db/schema";
 import { getUploadsBaseDir } from "./storageService";
@@ -55,7 +55,8 @@ export async function checkoutSubscriptionQris(invoiceId: string, actorId: strin
   assertQrisInvoice(invoice);
   const [owner] = await db.select().from(users).where(eq(users.id, invoice.userId));
   const [branch] = await db.select().from(tenants).where(eq(tenants.id, invoice.tenantId));
-  if (!owner || owner.archivedAt || owner.suspendedAt || owner.status !== "active" || !branch || branch.userId !== owner.id || branch.archivedAt || branch.suspendedAt || branch.status !== "active") {
+  const activeBranches = owner ? await db.select({ id: tenants.id }).from(tenants).where(and(eq(tenants.userId, owner.id), isNull(tenants.archivedAt), isNull(tenants.suspendedAt), eq(tenants.status, "active"))).limit(1) : [];
+  if (!owner || owner.archivedAt || owner.suspendedAt || owner.status !== "active" || !branch || branch.userId !== owner.id || activeBranches.length === 0) {
     throw new QrisCheckoutError("Penerima langganan memerlukan pemeriksaan admin.", 409);
   }
   const [openGateway] = await db.select({ id: paymentAttempts.id }).from(paymentAttempts).where(and(eq(paymentAttempts.invoiceId, invoiceId), inArray(paymentAttempts.status, ["creating", "pending"])));

@@ -2,6 +2,7 @@ import { today, toDateOnly } from "../../utils/date";
 import { db } from "../../db/index";
 import {
   orders,
+  orderCashEntries,
   tenants,
   expenses,
   customers,
@@ -12,93 +13,145 @@ import {
   marketingProfiles,
   referralCodes,
 } from "../../db/schema";
-import { eq } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import { OperationalContext, SuperadminDatabaseStats } from "./types";
 import { calculateBusinessHealth, SopRatios } from "../../utils/businessHealth";
 
 /**
- * Mengambil ringkasan data statistik database platform khusus untuk Super Admin
+ * Mengambil ringkasan data statistik database platform khusus untuk Super Admin via SQL agregasi
  */
 async function fetchSuperadminStats(): Promise<SuperadminDatabaseStats | undefined> {
   try {
+    const nowIso = today();
     const [
-      allUsers,
-      allTenants,
-      allInvoices,
-      allSignups,
-      allPlatformOrders,
-      allMarketing,
-      allReferralCodes,
+      [userAgg],
+      usersPreview,
+      [tenantAgg],
+      tenantsPreview,
+      [invoiceAgg],
+      pendingInvoices,
+      [signupAgg],
+      recentSignups,
+      [orderAgg],
+      [marketingAgg],
+      [referralAgg],
     ] = await Promise.all([
-      db.select().from(users),
-      db.select().from(tenants),
-      db.select().from(subscriptionInvoices),
-      db.select().from(signupRequests),
-      db
-        .select({
-          id: orders.id,
-          totalAmount: orders.totalAmount,
-          status: orders.status,
-          paymentStatus: orders.paymentStatus,
-          tenantId: orders.tenantId,
-          createdAt: orders.createdAt,
-        })
-        .from(orders),
-      db.select().from(marketingProfiles),
-      db.select().from(referralCodes),
+      db.select({
+        total: sql<number>`count(*)::int`,
+        active: sql<number>`count(*) filter (where ${users.status} = 'active')::int`,
+        superadmin: sql<number>`count(*) filter (where ${users.role} = 'superadmin')::int`,
+        tenantOwner: sql<number>`count(*) filter (where ${users.role} in ('tenant_owner', 'owner'))::int`,
+        staff: sql<number>`count(*) filter (where ${users.role} in ('staff', 'kasir', 'cashier'))::int`,
+        marketing: sql<number>`count(*) filter (where ${users.role} = 'marketing')::int`,
+      }).from(users),
+      db.select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+        status: users.status,
+        tenantId: users.tenantId,
+      }).from(users).limit(60),
+      db.select({
+        total: sql<number>`count(*)::int`,
+        active: sql<number>`count(*) filter (where ${tenants.status} = 'active')::int`,
+        trial: sql<number>`count(*) filter (where ${tenants.isTrial} = 'true')::int`,
+        expired: sql<number>`count(*) filter (where ${tenants.subscriptionUntil} is not null and ${tenants.subscriptionUntil} < ${nowIso})::int`,
+      }).from(tenants),
+      db.select({
+        id: tenants.id,
+        outletName: tenants.outletName,
+        city: tenants.city,
+        tier: tenants.tier,
+        status: tenants.status,
+        isTrial: tenants.isTrial,
+        subscriptionUntil: tenants.subscriptionUntil,
+        userId: tenants.userId,
+        phone: tenants.phone,
+      }).from(tenants).limit(100),
+      db.select({
+        total: sql<number>`count(*)::int`,
+        pendingVerification: sql<number>`count(*) filter (where ${subscriptionInvoices.status} = 'pending_verification')::int`,
+        paid: sql<number>`count(*) filter (where ${subscriptionInvoices.status} = 'paid')::int`,
+        rejected: sql<number>`count(*) filter (where ${subscriptionInvoices.status} = 'rejected')::int`,
+        totalPaidRevenue: sql<number>`coalesce(sum(${subscriptionInvoices.finalAmount}) filter (where ${subscriptionInvoices.status} = 'paid'), 0)::bigint`,
+      }).from(subscriptionInvoices),
+      db.select({
+        invoiceNo: subscriptionInvoices.invoiceNo,
+        tenantId: subscriptionInvoices.tenantId,
+        finalAmount: subscriptionInvoices.finalAmount,
+        durationMonths: subscriptionInvoices.durationMonths,
+        createdAt: subscriptionInvoices.createdAt,
+      }).from(subscriptionInvoices)
+        .where(inArray(subscriptionInvoices.status, ["pending_verification", "unpaid", "review_required"]))
+        .orderBy(desc(subscriptionInvoices.createdAt))
+        .limit(15),
+      db.select({
+        total: sql<number>`count(*)::int`,
+        pending: sql<number>`count(*) filter (where ${signupRequests.status} = 'pending')::int`,
+        activated: sql<number>`count(*) filter (where ${signupRequests.status} = 'activated')::int`,
+      }).from(signupRequests),
+      db.select({
+        outletName: signupRequests.outletName,
+        ownerName: signupRequests.ownerName,
+        phone: signupRequests.phone,
+        status: signupRequests.status,
+        createdAt: signupRequests.createdAt,
+      }).from(signupRequests).orderBy(desc(signupRequests.createdAt)).limit(15),
+      db.select({
+        total: sql<number>`count(*)::int`,
+        paidVolume: sql<number>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.paymentStatus} = 'paid' or ${orders.status} = 'completed'), 0)::bigint`,
+        activeOrders: sql<number>`count(*) filter (where ${orders.status} in ('process', 'diproses', 'washing', 'drying_ironing', 'ready'))::int`,
+      }).from(orders),
+      db.select({ total: sql<number>`count(*)::int` }).from(marketingProfiles),
+      db.select({
+        total: sql<number>`count(*)::int`,
+        active: sql<number>`count(*) filter (where ${referralCodes.isActive} = 'true')::int`,
+      }).from(referralCodes),
     ]);
 
-    const usersByRole = {
-      superadmin: allUsers.filter((u) => u.role === "superadmin").length,
-      tenant_owner: allUsers.filter((u) => u.role === "tenant_owner" || u.role === "owner").length,
-      staff: allUsers.filter((u) => u.role === "staff" || u.role === "kasir" || u.role === "cashier").length,
-      marketing: allUsers.filter((u) => u.role === "marketing").length,
-    };
+    const ownerIds = Array.from(new Set(tenantsPreview.map((t) => t.userId).filter(Boolean)));
+    const tenantIdsForInvoices = Array.from(new Set([
+      ...usersPreview.map((u) => u.tenantId).filter((v): v is string => Boolean(v)),
+      ...pendingInvoices.map((i) => i.tenantId).filter(Boolean),
+    ]));
 
-    const tenantMap = new Map(allTenants.map((t) => [t.id, t.outletName]));
-    const userMap = new Map(allUsers.map((u) => [u.id, u.name]));
+    const [ownerRows, lookupTenantRows] = await Promise.all([
+      ownerIds.length > 0
+        ? db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ownerIds))
+        : Promise.resolve([]),
+      tenantIdsForInvoices.length > 0
+        ? db.select({ id: tenants.id, outletName: tenants.outletName }).from(tenants).where(inArray(tenants.id, tenantIdsForInvoices))
+        : Promise.resolve([]),
+    ]);
 
-    const nowIso = today();
-    const trialTenants = allTenants.filter((t) => t.isTrial === "true").length;
-    const expiredTenants = allTenants.filter((t) => {
-      if (!t.subscriptionUntil) return false;
-      return t.subscriptionUntil < nowIso;
-    }).length;
-    const activeTenants = allTenants.filter((t) => t.status === "active").length;
-
-    const paidInvoices = allInvoices.filter((i) => i.status === "paid");
-    const pendingInvoices = allInvoices.filter(
-      (i) => i.status === "pending_verification" || i.status === "unpaid"
-    );
-    const totalPaidRevenue = paidInvoices.reduce(
-      (sum, i) => sum + (Number(i.finalAmount) || 0),
-      0
-    );
-
-    const totalVolumeAllPlatform = allPlatformOrders
-      .filter((o) => o.paymentStatus === "paid" || o.status === "completed")
-      .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
-
-    const activeOrdersAllPlatform = allPlatformOrders.filter((o) =>
-      ["process", "diproses", "washing", "drying_ironing", "ready"].includes(o.status)
-    ).length;
+    const userMap = new Map(ownerRows.map((u) => [u.id, u.name]));
+    const tenantMap = new Map([
+      ...tenantsPreview.map((t) => [t.id, t.outletName] as const),
+      ...lookupTenantRows.map((t) => [t.id, t.outletName] as const),
+    ]);
 
     return {
-      totalUsers: allUsers.length,
-      activeUsers: allUsers.filter((u) => u.status === "active").length,
-      usersByRole,
-      usersList: allUsers.slice(0, 60).map((u) => ({
+      totalUsers: Number(userAgg?.total || 0),
+      activeUsers: Number(userAgg?.active || 0),
+      usersByRole: {
+        superadmin: Number(userAgg?.superadmin || 0),
+        tenant_owner: Number(userAgg?.tenantOwner || 0),
+        staff: Number(userAgg?.staff || 0),
+        marketing: Number(userAgg?.marketing || 0),
+      },
+      usersList: usersPreview.map((u) => ({
         name: u.name,
         email: u.email,
         role: u.role,
         status: u.status,
         outletName: u.tenantId ? tenantMap.get(u.tenantId) : undefined,
       })),
-      totalTenants: allTenants.length,
-      activeTenants,
-      trialTenants,
-      expiredTenants,
-      tenantsList: allTenants.map((t) => ({
+      totalTenants: Number(tenantAgg?.total || 0),
+      activeTenants: Number(tenantAgg?.active || 0),
+      trialTenants: Number(tenantAgg?.trial || 0),
+      expiredTenants: Number(tenantAgg?.expired || 0),
+      tenantsList: tenantsPreview.map((t) => ({
         id: t.id,
         outletName: t.outletName,
         city: t.city,
@@ -109,16 +162,16 @@ async function fetchSuperadminStats(): Promise<SuperadminDatabaseStats | undefin
         ownerName: userMap.get(t.userId),
         phone: t.phone,
       })),
-      totalOrdersAllPlatform: allPlatformOrders.length,
-      totalVolumeAllPlatform,
-      activeOrdersAllPlatform,
+      totalOrdersAllPlatform: Number(orderAgg?.total || 0),
+      totalVolumeAllPlatform: Number(orderAgg?.paidVolume || 0),
+      activeOrdersAllPlatform: Number(orderAgg?.activeOrders || 0),
       invoices: {
-        total: allInvoices.length,
-        pendingVerification: allInvoices.filter((i) => i.status === "pending_verification").length,
-        paid: paidInvoices.length,
-        rejected: allInvoices.filter((i) => i.status === "rejected").length,
-        totalPaidRevenue,
-        pendingList: pendingInvoices.slice(0, 15).map((i) => ({
+        total: Number(invoiceAgg?.total || 0),
+        pendingVerification: Number(invoiceAgg?.pendingVerification || 0),
+        paid: Number(invoiceAgg?.paid || 0),
+        rejected: Number(invoiceAgg?.rejected || 0),
+        totalPaidRevenue: Number(invoiceAgg?.totalPaidRevenue || 0),
+        pendingList: pendingInvoices.map((i) => ({
           invoiceNo: i.invoiceNo,
           outletName: tenantMap.get(i.tenantId),
           finalAmount: Number(i.finalAmount) || 0,
@@ -127,10 +180,10 @@ async function fetchSuperadminStats(): Promise<SuperadminDatabaseStats | undefin
         })),
       },
       signups: {
-        total: allSignups.length,
-        pending: allSignups.filter((s) => s.status === "pending").length,
-        activated: allSignups.filter((s) => s.status === "activated").length,
-        recentList: allSignups.slice(0, 15).map((s) => ({
+        total: Number(signupAgg?.total || 0),
+        pending: Number(signupAgg?.pending || 0),
+        activated: Number(signupAgg?.activated || 0),
+        recentList: recentSignups.map((s) => ({
           outletName: s.outletName,
           ownerName: s.ownerName,
           phone: s.phone,
@@ -139,9 +192,9 @@ async function fetchSuperadminStats(): Promise<SuperadminDatabaseStats | undefin
         })),
       },
       marketing: {
-        totalProfiles: allMarketing.length,
-        totalReferralCodes: allReferralCodes.length,
-        activeReferralCodes: allReferralCodes.filter((r) => r.isActive === "true").length,
+        totalProfiles: Number(marketingAgg?.total || 0),
+        totalReferralCodes: Number(referralAgg?.total || 0),
+        activeReferralCodes: Number(referralAgg?.active || 0),
       },
     };
   } catch (err: any) {
@@ -187,20 +240,35 @@ export async function getOperationalContext(
     const outletName = tenant ? tenant.outletName : "Cleanique Laundry";
 
     const todayIsoPrefix = today();
-    const allOrders = await db.select().from(orders).where(eq(orders.tenantId, tenantId));
+    const [allOrders, tenantCashEntries] = await Promise.all([
+      db.select().from(orders).where(eq(orders.tenantId, tenantId)),
+      db.select().from(orderCashEntries).where(eq(orderCashEntries.tenantId, tenantId)),
+    ]);
 
     const ordersToday = allOrders.filter(
       (o) => o.createdAt && toDateOnly(new Date(o.createdAt)) === todayIsoPrefix
     );
 
-  const revenueToday = ordersToday
-    .filter((o) => o.paymentStatus === "paid")
-    .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    const cashTodayNet = tenantCashEntries
+      .filter((entry) => entry.occurredAt && toDateOnly(new Date(entry.occurredAt)) === todayIsoPrefix)
+      .reduce((sum, entry) => sum + (entry.kind === "refund" ? -Number(entry.amount || 0) : Number(entry.amount || 0)), 0);
+    const revenueToday = Math.max(0, cashTodayNet);
 
-  const processCount = allOrders.filter((o) => o.status === "process").length;
-  const readyCount = allOrders.filter((o) => o.status === "ready").length;
-  const completedCount = ordersToday.filter((o) => o.status === "completed").length;
-  const unpaidCount = allOrders.filter((o) => o.paymentStatus === "unpaid").length;
+    const settledOrderRevenue = Math.max(
+      0,
+      tenantCashEntries.reduce(
+        (sum, entry) => sum + (entry.kind === "refund" ? -Number(entry.amount || 0) : Number(entry.amount || 0)),
+        0
+      )
+    );
+    const unpaidOutstanding = allOrders
+      .filter((o) => o.paymentStatus === "unpaid" && o.status !== "cancelled")
+      .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+
+    const processCount = allOrders.filter((o) => ["process", "diproses", "washing", "drying_ironing"].includes(o.status)).length;
+    const readyCount = allOrders.filter((o) => o.status === "ready").length;
+    const completedCount = ordersToday.filter((o) => o.status === "completed").length;
+    const unpaidCount = allOrders.filter((o) => o.paymentStatus === "unpaid" && o.status !== "cancelled").length;
 
   let businessHealth: OperationalContext["businessHealth"] = undefined;
 
@@ -222,6 +290,8 @@ export async function getOperationalContext(
       const health = calculateBusinessHealth({
         orders: allOrders,
         expenses: allExpenses,
+        settledOrderRevenue,
+        unpaidOutstanding,
         customRatios,
       });
 
@@ -265,7 +335,8 @@ export async function getOperationalContext(
       const dayCounts: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
       allOrders.forEach((o) => {
         if (o.createdAt) {
-          const d = new Date(o.createdAt).getDay();
+          const wibDate = toDateOnly(new Date(o.createdAt));
+          const d = new Date(`${wibDate}T00:00:00Z`).getUTCDay();
           if (!isNaN(d)) dayCounts[d] = (dayCounts[d] || 0) + 1;
         }
       });

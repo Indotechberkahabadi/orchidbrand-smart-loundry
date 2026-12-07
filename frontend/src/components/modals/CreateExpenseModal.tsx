@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { X, TrendingDown, TrendingUp, DollarSign, Home } from "lucide-react";
+import { CashierShift } from "../../types";
+import { api } from "../../utils/api";
+import { businessDateKey, WIB_TIME_ZONE } from "../../utils/businessDate";
 import { useToast } from "../common/ToastContext";
 import { ModalWrapper } from "../common/ModalWrapper";
 
@@ -13,6 +16,8 @@ interface CreateExpenseModalProps {
     amount: number;
     notes: string;
     expenseDate: string;
+    paymentMethod?: string | null;
+    shiftId?: string | null;
     rentDurationMonths?: number | null;
     rentStartDate?: string | null;
   }) => Promise<void>;
@@ -52,10 +57,13 @@ export const CreateExpenseModal: React.FC<CreateExpenseModalProps> = ({
   const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
   const [amount, setAmount] = useState(50000);
   const [notes, setNotes] = useState("");
-  const [expenseDate, setExpenseDate] = useState(new Date().toISOString().slice(0, 10));
+  const [expenseDate, setExpenseDate] = useState(() => businessDateKey(new Date()));
+  const [paymentMethod, setPaymentMethod] = useState<"cash" | "transfer" | "qris">("transfer");
+  const [shiftId, setShiftId] = useState("");
+  const [openShifts, setOpenShifts] = useState<CashierShift[]>([]);
   const [isRentOption, setIsRentOption] = useState(false);
   const [rentDurationMonths, setRentDurationMonths] = useState(12);
-  const [rentStartDate, setRentStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [rentStartDate, setRentStartDate] = useState(() => businessDateKey(new Date()));
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -64,8 +72,20 @@ export const CreateExpenseModal: React.FC<CreateExpenseModalProps> = ({
       const initialCat = defaultType === "income" ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0];
       setCategory(initialCat);
       setIsRentOption(initialCat === "Sewa Ruko / Tempat");
-      setExpenseDate(new Date().toISOString().slice(0, 10));
-      setRentStartDate(new Date().toISOString().slice(0, 10));
+      const todayKey = businessDateKey(new Date());
+      setExpenseDate(todayKey);
+      setRentStartDate(todayKey);
+      setPaymentMethod("transfer");
+      setShiftId("");
+      const controller = new AbortController();
+      api.get<{ success: boolean; data?: CashierShift[] }>("/api/shifts/history", { signal: controller.signal })
+        .then((res) => {
+          if (!controller.signal.aborted && res.success && Array.isArray(res.data)) {
+            setOpenShifts(res.data.filter((s) => s.status === "open"));
+          }
+        })
+        .catch(() => {});
+      return () => controller.abort();
     }
   }, [isOpen, defaultType]);
 
@@ -102,6 +122,8 @@ export const CreateExpenseModal: React.FC<CreateExpenseModalProps> = ({
         amount,
         notes: notes.trim(),
         expenseDate,
+        paymentMethod,
+        shiftId: paymentMethod === "cash" && shiftId ? shiftId : null,
         rentDurationMonths: isRentOption ? rentDurationMonths : null,
         rentStartDate: isRentOption ? rentStartDate : null,
       });
@@ -291,18 +313,58 @@ export const CreateExpenseModal: React.FC<CreateExpenseModalProps> = ({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">
-              Tanggal Transaksi
-            </label>
-            <input
-              type="date"
-              required
-              value={expenseDate}
-              onChange={(e) => setExpenseDate(e.target.value)}
-              className="w-full text-xs font-medium border border-zinc-200 rounded-lg px-3 py-2 bg-white text-zinc-800 outline-none focus:border-zinc-900 transition"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                Metode Kas
+              </label>
+              <select
+                value={paymentMethod}
+                onChange={(e) => {
+                  const next = e.target.value as "cash" | "transfer" | "qris";
+                  setPaymentMethod(next);
+                  if (next !== "cash") setShiftId("");
+                }}
+                className="w-full text-xs font-medium border border-zinc-200 rounded-lg px-3 py-2 bg-white text-zinc-800 outline-none focus:border-zinc-900 transition"
+              >
+                <option value="transfer">Transfer / Rekening Owner</option>
+                <option value="cash">Tunai</option>
+                <option value="qris">QRIS / E-Wallet</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                Tanggal Transaksi
+              </label>
+              <input
+                type="date"
+                required
+                value={expenseDate}
+                onChange={(e) => setExpenseDate(e.target.value)}
+                className="w-full text-xs font-medium border border-zinc-200 rounded-lg px-3 py-2 bg-white text-zinc-800 outline-none focus:border-zinc-900 transition"
+              />
+            </div>
           </div>
+
+          {paymentMethod === "cash" && openShifts.length > 0 && (
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                Potong / Tambah ke Laci Shift Kasir (Opsional)
+              </label>
+              <select
+                value={shiftId}
+                onChange={(e) => setShiftId(e.target.value)}
+                className="w-full text-xs font-medium border border-zinc-200 rounded-lg px-3 py-2 bg-white text-zinc-800 outline-none focus:border-zinc-900 transition"
+              >
+                <option value="">Kas Tunai Owner (Di Luar Laci Shift)</option>
+                {openShifts.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Laci {s.cashierName || "Kasir"} · Buka {new Date(s.openedAt).toLocaleString("id-ID", { timeZone: WIB_TIME_ZONE })}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="flex items-center gap-2 pt-2">
             <button

@@ -92,7 +92,10 @@ export async function applyGatewayEvent(raw: unknown) {
   const successful = event.transaction_status === "settlement" || (event.transaction_status === "capture" && event.fraud_status === "accept");
   const failed = ["deny", "cancel", "expire", "failure"].includes(event.transaction_status);
   await db.transaction(async tx => {
-    // Same lock ordering as manual activation: invoice, attempt, then Owner.
+    const [invOwner] = await tx.select({ userId: subscriptionInvoices.userId }).from(subscriptionInvoices).where(eq(subscriptionInvoices.id, known.invoiceId));
+    if (!invOwner) throw new Error("Invoice tidak ditemukan");
+    await lockBillingOwner(tx, invOwner.userId);
+    // Same lock ordering as manual activation: advisory(owner) -> invoice -> attempt.
     const [invoice] = await tx.select().from(subscriptionInvoices).where(eq(subscriptionInvoices.id, known.invoiceId)).for("update");
     const [attempt] = await tx.select().from(paymentAttempts).where(eq(paymentAttempts.id, known.id)).for("update");
     if (!invoice || !attempt || invoice.finalAmount !== amount) throw new Error("Snapshot invoice tidak cocok");
@@ -131,9 +134,13 @@ export async function reconcileInvoice(invoiceId: string, actorId: string, gatew
     if (event) {
       if (event.order_id !== attempt.orderId) throw new Error("Referensi status provider tidak cocok");
       await applyGatewayEvent(event);
-    } else if (["pending", "creating"].includes(attempt.status) && Date.parse(attempt.expiresAt) + 300000 < Date.now()) {
-      // Snap expiry is explicitly 24h; allow retry only after provider 404 and a clock-skew grace period.
-      await db.update(paymentAttempts).set({ status: "expired" }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["creating", "pending"])));
+    } else if (
+      (attempt.status === "creating" && !attempt.redirectUrl && Date.parse(attempt.createdAt) + 30000 < Date.now()) ||
+      (["pending", "creating"].includes(attempt.status) && Date.parse(attempt.expiresAt) + 300000 < Date.now())
+    ) {
+      // Release stale 'creating' lock once provider returns 404 after brief grace, or expire after Snap 24h deadline.
+      const nextStatus = attempt.status === "creating" && !attempt.redirectUrl ? "failed" : "expired";
+      await db.update(paymentAttempts).set({ status: nextStatus }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["creating", "pending"])));
     }
   }
   const updated = await ownedInvoice(invoiceId, actorId, isAdmin);

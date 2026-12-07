@@ -43,8 +43,8 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
       setSubmitting(true);
       const payload: { name: string; password?: string } = { name: name.trim() };
       if (password.trim()) {
-        if (password.trim().length < 4) {
-          toast.warning("Password Terlalu Pendek", "Kata sandi baru minimal 4 karakter!");
+        if (password.trim().length < 10 || password.trim().length > 128) {
+          toast.warning("Kata Sandi Tidak Valid", "Kata sandi baru harus 10 hingga 128 karakter.");
           return;
         }
         payload.password = password.trim();
@@ -120,7 +120,8 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Kosongkan jika tidak ingin ganti password"
+                placeholder="Kosongkan jika tidak ganti (min. 10 karakter)"
+                maxLength={128}
                 className="w-full px-3 py-2 pr-10 text-xs font-mono border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent transition bg-zinc-50/50 hover:bg-white focus:bg-white text-zinc-900"
               />
               <button

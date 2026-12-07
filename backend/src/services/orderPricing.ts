@@ -38,16 +38,17 @@ export async function priceOrder(tx: OrderTransaction, tenantId: string, role: s
     if (!line.success) throw new OrderError("Rincian layanan tidak valid.", 400);
     requested = [line.data];
   }
-  const catalog = role !== "tenant_owner" ? await tx.select().from(services).where(and(
+  const lockToCatalog = role === "staff";
+  const catalog = lockToCatalog ? await tx.select().from(services).where(and(
     eq(services.tenantId, tenantId), eq(services.status, "active"),
   )) : [];
   const items = requested.map(line => {
-    if (role !== "tenant_owner") {
+    if (lockToCatalog) {
       const match = catalog.find(service => service.name === line.serviceType && service.unit === line.unit &&
         service.pricePerUnit === line.pricePerUnit);
       if (!match) throw new OrderError("Tarif Kasir harus sesuai katalog aktif. Muat ulang layanan.", 403);
       if (match.minOrder && line.weightOrQty < match.minOrder) {
-        throw new OrderError("Jumlah layanan di bawah minimum katalog.", 400);
+        throw new OrderError(`Jumlah layanan ${match.name} di bawah minimum (${match.minOrder} ${match.unit}).`, 400);
       }
     }
     return { ...line, id: line.id || crypto.randomUUID(), subtotal: Math.round(line.weightOrQty * line.pricePerUnit) };

@@ -54,13 +54,24 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
   const [submitting, setSubmitting] = useState(false);
 
   const safeTenants = Array.isArray(tenants) ? tenants : [];
-  const activeTenant = safeTenants.find((t) => t.id === tenantId) || safeTenants[0];
+  const [selectedBranchId, setSelectedBranchId] = useState<string>("");
+  useEffect(() => {
+    if (tenantId && tenantId !== "all") {
+      setSelectedBranchId(tenantId);
+    } else if ((!selectedBranchId || !safeTenants.some((t) => t.id === selectedBranchId)) && safeTenants.length > 0) {
+      setSelectedBranchId(safeTenants[0].id);
+    }
+  }, [tenantId, safeTenants]);
+
+  const effectiveTenantId =
+    tenantId && tenantId !== "all" ? tenantId : selectedBranchId || safeTenants[0]?.id || "";
+  const activeTenant = safeTenants.find((t) => t.id === effectiveTenantId) || safeTenants[0];
 
   const fetchServices = async () => {
-    if (!tenantId) return;
+    if (!effectiveTenantId) return;
     try {
       setLoading(true);
-      const res = await fetch(`/api/services?tenantId=${tenantId}`, {
+      const res = await fetch(`/api/services?tenantId=${encodeURIComponent(effectiveTenantId)}`, {
         headers: authHeaders(),
       });
       const json = await res.json();
@@ -76,7 +87,7 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
 
   useEffect(() => {
     fetchServices();
-  }, [tenantId]);
+  }, [effectiveTenantId]);
 
   const handleOpenAddModal = () => {
     setEditingService(null);
@@ -130,11 +141,15 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
         }
       } else {
         // Create
+        if (!effectiveTenantId) {
+          toast.error("Cabang Belum Dipilih", "Pilih cabang terlebih dahulu sebelum menambah layanan.");
+          return;
+        }
         const res = await fetch("/api/services", {
           method: "POST",
           headers: authHeaders(),
           body: JSON.stringify({
-            tenantId,
+            tenantId: effectiveTenantId,
             ...formData,
           }),
         });
@@ -225,14 +240,30 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenAddModal}
-          className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs flex items-center justify-center gap-2 transition shadow-xs cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Tambah Layanan Baru</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {currentUserRole === "superadmin" && safeTenants.length > 0 && (
+            <select
+              aria-label="Pilih cabang katalog layanan"
+              value={effectiveTenantId}
+              onChange={(e) => setSelectedBranchId(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-zinc-200 bg-zinc-50 text-xs font-semibold text-zinc-800 outline-none focus:border-zinc-900"
+            >
+              {safeTenants.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.outletName}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={handleOpenAddModal}
+            className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs flex items-center justify-center gap-2 transition shadow-xs cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Layanan Baru</span>
+          </button>
+        </div>
       </div>
 
       {/* Stats Cards */}

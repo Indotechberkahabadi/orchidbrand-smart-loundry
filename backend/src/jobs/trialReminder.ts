@@ -1,8 +1,7 @@
 import { db } from "../db/index";
 import { tenants, users, subscriptionEvents } from "../db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, or, isNull } from "drizzle-orm";
 import { daysRemaining, today } from "../utils/date";
-import { newId } from "../utils/id";
 
 export interface TrialReminderResult {
   h3RemindersSent: number;
@@ -12,16 +11,48 @@ export interface TrialReminderResult {
 }
 
 /**
- * Job pemeriksa masa trial secara berkala:
- * - H-3: Kirim reminder sisa 3 hari (anti-duplikat per tanggal)
- * - H-1: Kirim reminder sisa 1 hari (anti-duplikat per tanggal)
- * - H-0 / Negatif: Tandai expired, nonaktifkan tenant & user jika belum diperpanjang
+ * Job pemeriksa masa trial secara berkala per Owner:
+ * - H-3: Reminder sisa 3 hari (anti-duplikat per tanggal/target)
+ * - H-1: Reminder sisa 1 hari (anti-duplikat per tanggal/target)
+ * - H-0: Pengingat hari terakhir tanpa memblokir operasional hingga hari berakhir
+ * - Lewat H-0 (< 0): Tandai trial_expired tanpa menghentikan akses renew Owner
  */
 export async function runTrialReminderCheck(): Promise<TrialReminderResult> {
-  const trialTenants = await db
-    .select()
+  const rows = await db
+    .select({
+      ownerId: users.id,
+      ownerName: users.name,
+      ownerStatus: users.status,
+      ownerArchivedAt: users.archivedAt,
+      ownerSuspendedAt: users.suspendedAt,
+      ownerIsTrial: users.isTrial,
+      ownerUntil: users.subscriptionUntil,
+      ownerPrimaryBranchId: users.tenantId,
+      branchId: tenants.id,
+      outletName: tenants.outletName,
+      branchStatus: tenants.status,
+      branchIsTrial: tenants.isTrial,
+      branchUntil: tenants.subscriptionUntil,
+    })
     .from(tenants)
-    .where(eq(tenants.isTrial, "true"));
+    .innerJoin(users, eq(tenants.userId, users.id))
+    .where(
+      and(
+        eq(users.role, "tenant_owner"),
+        isNull(users.archivedAt),
+        isNull(tenants.archivedAt),
+        or(eq(users.isTrial, "true"), eq(tenants.isTrial, "true")),
+      ),
+    );
+
+  // Konsolidasikan per Owner agar cabang tambahan tidak memicu reminder ganda.
+  const perOwner = new Map<string, typeof rows[number]>();
+  for (const row of rows) {
+    const existing = perOwner.get(row.ownerId);
+    if (!existing || row.branchId === row.ownerPrimaryBranchId) {
+      perOwner.set(row.ownerId, row);
+    }
+  }
 
   let h3RemindersSent = 0;
   let h1RemindersSent = 0;
@@ -29,84 +60,49 @@ export async function runTrialReminderCheck(): Promise<TrialReminderResult> {
   const todayStr = today();
   const nowIso = new Date().toISOString();
 
-  for (const tenant of trialTenants) {
-    if (!tenant.subscriptionUntil) continue;
+  for (const entry of perOwner.values()) {
+    const isTrial = entry.ownerIsTrial === "true" || entry.branchIsTrial === "true";
+    const until = entry.ownerUntil || entry.branchUntil;
+    if (!isTrial || !until || !/^\d{4}-\d{2}-\d{2}$/.test(until)) continue;
 
-    const remaining = daysRemaining(tenant.subscriptionUntil);
+    const remaining = daysRemaining(until);
+    let eventType: string | null = null;
+    let messageSent = "";
 
-    // 1. Kasus H-3
     if (remaining === 3) {
-      const existing = await db
-        .select()
-        .from(subscriptionEvents)
-        .where(
-          and(
-            eq(subscriptionEvents.tenantId, tenant.id),
-            eq(subscriptionEvents.eventType, "trial_reminder_h3")
-          )
-        );
-
-      if (existing.length === 0) {
-        await db.insert(subscriptionEvents).values({
-          id: `trial:${tenant.id}:${remaining}:${tenant.subscriptionUntil}`,
-          tenantId: tenant.id,
-          eventType: "trial_reminder_h3",
-          eventDate: todayStr,
-          messageSent: `Halo ${tenant.outletName}, masa trial gratis Anda tersisa 3 hari lagi (hingga ${tenant.subscriptionUntil}). Perpanjang sekarang agar operasional laundry tidak terhenti!`,
-          createdAt: nowIso,
-        }).onConflictDoNothing();
-        h3RemindersSent++;
-      }
+      eventType = "trial_reminder_h3";
+      messageSent = `Halo ${entry.outletName}, masa trial gratis Anda tersisa 3 hari lagi (hingga ${until}). Perpanjang sekarang agar operasional laundry tidak terhenti!`;
+    } else if (remaining === 1) {
+      eventType = "trial_reminder_h1";
+      messageSent = `PERHATIAN: Masa trial ${entry.outletName} berakhir BESOK (${until}). Segera pilih paket langganan untuk terus menggunakan aplikasi!`;
+    } else if (remaining === 0 && entry.ownerStatus === "active" && !entry.ownerSuspendedAt) {
+      eventType = "trial_reminder_h0";
+      messageSent = `HARI TERAKHIR: Masa trial ${entry.outletName} berakhir hari ini (${until}). Segera perpanjang sebelum ganti hari agar operasional tetap lancar.`;
+    } else if (remaining < 0 && entry.ownerStatus === "active" && entry.branchStatus === "active") {
+      eventType = "trial_expired";
+      messageSent = `Masa trial ${entry.outletName} telah berakhir pada ${until}. Operasional dibatasi; Owner tetap dapat memperpanjang.`;
     }
 
-    // 2. Kasus H-1
-    else if (remaining === 1) {
-      const existing = await db
-        .select()
-        .from(subscriptionEvents)
-        .where(
-          and(
-            eq(subscriptionEvents.tenantId, tenant.id),
-            eq(subscriptionEvents.eventType, "trial_reminder_h1")
-          )
-        );
+    if (!eventType) continue;
 
-      if (existing.length === 0) {
-        await db.insert(subscriptionEvents).values({
-          id: `trial:${tenant.id}:${remaining}:${tenant.subscriptionUntil}`,
-          tenantId: tenant.id,
-          eventType: "trial_reminder_h1",
-          eventDate: todayStr,
-          messageSent: `PERHATIAN: Masa trial ${tenant.outletName} berakhir BESOK (${tenant.subscriptionUntil}). Segera pilih paket langganan untuk terus menggunakan aplikasi!`,
-          createdAt: nowIso,
-        }).onConflictDoNothing();
-        h1RemindersSent++;
-      }
-    }
+    const inserted = await db
+      .insert(subscriptionEvents)
+      .values({
+        id: `trial:${entry.branchId}:${remaining}:${until}`,
+        tenantId: entry.branchId,
+        eventType,
+        eventDate: todayStr,
+        messageSent,
+        metadata: JSON.stringify({ ownerId: entry.ownerId }),
+        createdAt: nowIso,
+      })
+      .onConflictDoNothing()
+      .returning({ id: subscriptionEvents.id });
 
-    // 3. Kasus Expired (<= 0)
-    else if (remaining < 0 && tenant.status === "active") {
-      const existing = await db
-        .select()
-        .from(subscriptionEvents)
-        .where(
-          and(
-            eq(subscriptionEvents.tenantId, tenant.id),
-            eq(subscriptionEvents.eventType, "trial_expired")
-          )
-        );
-
-      if (existing.length === 0) {
-        await db.insert(subscriptionEvents).values({
-          id: `trial:${tenant.id}:${remaining}:${tenant.subscriptionUntil}`,
-          tenantId: tenant.id,
-          eventType: "trial_expired",
-          eventDate: todayStr,
-          messageSent: `Masa trial ${tenant.outletName} telah berakhir pada ${tenant.subscriptionUntil}. Operasional dibatasi; Owner tetap dapat memperpanjang.`,
-          createdAt: nowIso,
-        }).onConflictDoNothing();
-        expiredMarked++;
-      }
+    if (inserted.length > 0) {
+      if (remaining === 3) h3RemindersSent++;
+      else if (remaining === 1) h1RemindersSent++;
+      else if (remaining < 0) expiredMarked++;
     }
   }
 
@@ -114,6 +110,6 @@ export async function runTrialReminderCheck(): Promise<TrialReminderResult> {
     h3RemindersSent,
     h1RemindersSent,
     expiredMarked,
-    totalChecked: trialTenants.length,
+    totalChecked: perOwner.size,
   };
 }

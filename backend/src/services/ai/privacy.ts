@@ -3,6 +3,7 @@ import { db } from "../../db";
 import { users, tenants, plans, aiUsageDaily, platformSettings } from "../../db/schema";
 import { today } from "../../utils/date";
 import { getRoleSystemKnowledge } from "./cleaniqueKnowledge";
+import { CONVERSATION_SCOPE_INSTRUCTIONS } from "./conversationScope";
 import type { ChatMessage, OperationalContext } from "./types";
 
 function classifyCloudIntent(message: string, role: string): string {
@@ -86,7 +87,7 @@ function classifyCloudIntent(message: string, role: string): string {
     return "Peta lengkap menu Sidebar dan fitur resmi aplikasi Laundry Cleanique sesuai peran pengguna terverifikasi";
   }
 
-  return "Pertanyaan umum atau panduan operasional sesuai peran pengguna terverifikasi";
+  return "Belum ada topik operasional yang teridentifikasi";
 }
 
 function escapeRegex(value: string): string {
@@ -275,10 +276,10 @@ export function buildCloudInput(
     systemPrompt: [
       `Anda adalah Cleanique Asisten AI resmi aplikasi POS & Manajemen Laundry Cleanique.`,
       `Jawab langsung pertanyaan pengguna secara cerdas, ringkas, ramah, dan praktis dalam bahasa Indonesia berdasarkan pengetahuan sistem serta data agregat di bawah.`,
-      `Jika pengguna bertanya soal umum, hitungan sederhana, atau konsultasi teknis di luar navigasi menu aplikasi, jawab langsung pertanyaan tersebut tanpa memaksakan panduan umum aplikasi yang tidak ditanyakan.`,
+      CONVERSATION_SCOPE_INSTRUCTIONS,
       `Jika pertanyaan terkait aplikasi Cleanique atau performa toko, gunakan pengetahuan resmi dan data agregat terlampir — jangan mengarang nama menu/rute, harga, metode pembayaran, atau identitas pribadi/rekening yang tidak tersedia.`,
       `Peran terverifikasi: ${normalizedRole}.`,
-      `Konteks topik awal: ${intent}.`,
+      `Petunjuk pengetahuan jika relevan dengan tujuan pengguna: ${intent}.`,
       `Pengetahuan data agregat toko/platform saat ini (anonim): ${JSON.stringify(operationalKnowledge)}.`,
       promoActionHint,
       ``,

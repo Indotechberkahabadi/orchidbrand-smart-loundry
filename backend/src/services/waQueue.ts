@@ -21,8 +21,11 @@ export async function processWaQueue(deliver: Delivery = sendWhatsAppMessage) {
   working = true;
   try {
     const jobs = await client.begin(async tx => {
-      const rows = await tx`SELECT * FROM wa_delivery_jobs WHERE (status='queued' AND available_at<=now()) OR (status='sending' AND leased_until<now()) ORDER BY available_at LIMIT 1 FOR UPDATE SKIP LOCKED`;
-      if (rows.length) await tx`UPDATE wa_delivery_jobs SET status='sending', leased_until=now()+interval '5 minutes', attempts=attempts+1 WHERE id=${rows[0].id}`;
+      const rows = await tx`SELECT * FROM wa_delivery_jobs WHERE (status='queued' AND available_at<=now()) OR (status='sending' AND leased_until<now()) ORDER BY available_at LIMIT 10 FOR UPDATE SKIP LOCKED`;
+      if (rows.length) {
+        const ids = rows.map((row: any) => row.id);
+        await tx`UPDATE wa_delivery_jobs SET status='sending', leased_until=now()+interval '5 minutes', attempts=attempts+1 WHERE id = ANY(${ids})`;
+      }
       return rows;
     });
     for (const job of jobs) {
@@ -30,10 +33,15 @@ export async function processWaQueue(deliver: Delivery = sendWhatsAppMessage) {
       try { result = await deliver(job.tenant_id, job.phone, job.message); }
       catch { result = { success: false, error: "delivery_unavailable" }; }
       const sent = result.success && !result.skipped;
-      const status = sent ? "sent" : Number(job.attempts) >= 2 && !result.skipped ? "failed" : "queued";
+      const effectiveAttempts = Number(job.attempts) + (result.skipped ? 0 : 1);
+      const status = sent ? "sent" : effectiveAttempts >= 2 && !result.skipped ? "failed" : "queued";
       const reason = result.skipped ? "recipient_cooldown" : sent ? null : "delivery_unavailable";
       await client.begin(async tx => {
-        await tx`UPDATE wa_delivery_jobs SET status=${status}, leased_until=NULL, available_at=now()+interval '65 seconds',last_error=${reason} WHERE id=${job.id}`;
+        if (result.skipped) {
+          await tx`UPDATE wa_delivery_jobs SET status=${status}, leased_until=NULL, available_at=now()+interval '65 seconds', attempts=GREATEST(attempts-1, 0), last_error=${reason} WHERE id=${job.id}`;
+        } else {
+          await tx`UPDATE wa_delivery_jobs SET status=${status}, leased_until=NULL, available_at=now()+interval '65 seconds', last_error=${reason} WHERE id=${job.id}`;
+        }
         await tx`UPDATE wa_logs SET status=${status}, error_message=${reason} WHERE id=${job.log_id}`;
       });
       console.info("[wa-queue] delivery state", { jobId: job.id, status });

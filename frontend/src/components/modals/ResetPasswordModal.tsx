@@ -3,6 +3,7 @@ import { X, KeyRound, Eye, EyeOff, Copy, Check, ShieldAlert } from "lucide-react
 import { User } from "../../types";
 import { useToast } from "../common/ToastContext";
 import { ModalWrapper } from "../common/ModalWrapper";
+import { generateSecurePassword } from "../../utils/password";
 
 interface ResetPasswordModalProps {
   isOpen: boolean;
@@ -18,27 +19,23 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
   onResetPassword,
 }) => {
   const toast = useToast();
-  const [newPassword, setNewPassword] = useState("123456");
+  const [newPassword, setNewPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
-      setNewPassword("123456");
+      setNewPassword(generateSecurePassword(12));
       setShowPassword(false);
       setCopied(false);
     }
   }, [isOpen]);
 
   const handleGenerateRandom = () => {
-    const chars = "abcdefghjkmnpqrstuvwxyz23456789";
-    let pwd = "cleanique-";
-    for (let i = 0; i < 4; i++) {
-      pwd += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
+    const pwd = generateSecurePassword(12);
     setNewPassword(pwd);
-    toast.info("Password Dibuat", `Password acak baru: ${pwd}`);
+    toast.info("Kata Sandi Dibuat", "Kata sandi acak baru siap digunakan.");
   };
 
   const handleCopy = async () => {
@@ -55,14 +52,15 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    if (!newPassword.trim() || newPassword.trim().length < 4) {
-      toast.warning("Password Terlalu Pendek", "Kata sandi baru minimal 4 karakter!");
+    const trimmed = newPassword.trim();
+    if (trimmed.length < 10 || trimmed.length > 128) {
+      toast.warning("Kata Sandi Tidak Valid", "Kata sandi baru harus 10 hingga 128 karakter.");
       return;
     }
 
     try {
       setSubmitting(true);
-      const success = await onResetPassword(user.id, newPassword.trim());
+      const success = await onResetPassword(user.id, trimmed);
       if (success) {
         onClose();
       }
@@ -142,13 +140,6 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
                 >
                   Buat Acak
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setNewPassword("123456")}
-                  className="text-[11px] font-medium text-zinc-500 hover:text-zinc-700 underline cursor-pointer"
-                >
-                  Set 123456
-                </button>
               </div>
             </div>
 
@@ -158,9 +149,10 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 required
-                minLength={4}
+                minLength={10}
+                maxLength={128}
                 className="w-full px-3 py-2 pr-20 text-xs font-mono font-bold border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent transition bg-zinc-50/50 hover:bg-white focus:bg-white text-zinc-900"
-                placeholder="Masukkan kata sandi baru..."
+                placeholder="Minimal 10 karakter..."
               />
               <div className="absolute right-2 flex items-center gap-1">
                 <button

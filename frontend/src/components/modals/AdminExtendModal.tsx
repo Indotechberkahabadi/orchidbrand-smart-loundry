@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { ACCOUNT_TIERS, Tenant } from "../../types";
 import { authHeaders, uploadFile } from "../../utils/api";
+import { addBusinessDays, businessDateKey } from "../../utils/businessDate";
 import { useToast } from "../common/ToastContext";
 import { ModalWrapper } from "../common/ModalWrapper";
 
@@ -32,7 +33,21 @@ export const AdminExtendModal: React.FC<AdminExtendModalProps> = ({
   const toast = useToast();
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
   const [selectedPlan, setSelectedPlan] = useState("pro");
-  useEffect(()=>{if(isOpen && tenant){setSelectedPlan(tenant.tier === "premium" ? "premium" : "pro");setRequestKey(crypto.randomUUID());}},[isOpen,tenant?.id]);
+  const [premiumComingSoon, setPremiumComingSoon] = useState<boolean>(ACCOUNT_TIERS.premium.isComingSoon);
+  useEffect(() => {
+    if (isOpen && tenant) {
+      setSelectedPlan(tenant.tier === "premium" ? "premium" : "pro");
+      setRequestKey(crypto.randomUUID());
+      fetch("/api/plans/public")
+        .then(res => res.json())
+        .then(res => {
+          if (res?.meta && typeof res.meta.premiumComingSoon === "boolean") {
+            setPremiumComingSoon(res.meta.premiumComingSoon);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isOpen, tenant?.id]);
   const [durationMonths, setDurationMonths] = useState<number>(1);
   const [notes, setNotes] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -55,13 +70,11 @@ export const AdminExtendModal: React.FC<AdminExtendModalProps> = ({
   const pricePerMonth = quote?.finalPrice ?? 0;
   const totalAmount = pricePerMonth * durationMonths;
 
-  const currentExpiry = tenant.subscriptionUntil || new Date().toISOString().slice(0, 10);
-  const curDate = new Date(currentExpiry.includes("T") ? currentExpiry : `${currentExpiry}T00:00:00`);
-  const now = new Date();
-  const baseDate = !isNaN(curDate.getTime()) && curDate > now ? curDate : now;
-  const targetDate = new Date(baseDate);
-  targetDate.setDate(targetDate.getDate() + durationMonths * 30);
-  const estimatedNewExpiry = targetDate.toISOString().slice(0, 10);
+  const todayKey = businessDateKey(new Date());
+  const currentExpiryKey = tenant.subscriptionUntil ? businessDateKey(tenant.subscriptionUntil) : "";
+  const currentExpiry = currentExpiryKey || todayKey;
+  const baseKey = currentExpiryKey && currentExpiryKey >= todayKey ? currentExpiryKey : todayKey;
+  const estimatedNewExpiry = addBusinessDays(baseKey, durationMonths * 30);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,9 +181,9 @@ export const AdminExtendModal: React.FC<AdminExtendModalProps> = ({
               <option value="pro">Pro (Paket Aktif)</option>
               <option
                 value="premium"
-                disabled={ACCOUNT_TIERS.premium.isComingSoon && tenant.tier !== "premium"}
+                disabled={premiumComingSoon && tenant.tier !== "premium"}
               >
-                {ACCOUNT_TIERS.premium.isComingSoon && tenant.tier !== "premium"
+                {premiumComingSoon && tenant.tier !== "premium"
                   ? "Premium (Segera Hadir)"
                   : "Premium"}
               </option>

@@ -15,7 +15,6 @@ import { User as UserType, Role, Tenant } from "../../types";
 import { checkUserActiveStatus } from "../../utils/subscriptionUtils";
 import { FilterChoiceGroup, FilterPanel } from "../common/FilterPanel";
 import { UserDetailModal } from "../modals/UserDetailModal";
-import { ExtendSubscriptionModal } from "../modals/ExtendSubscriptionModal";
 import { ResetPasswordModal } from "../modals/ResetPasswordModal";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
@@ -26,12 +25,8 @@ interface UsersTabProps {
   readonly onOpenUserModal: () => void;
   readonly onDeleteUser: (id: string) => void;
   readonly onToggleStatus: (userId: string, currentStatus: "active" | "inactive") => void;
-  readonly onUpdateSubscription: (userId: string, subscriptionUntil: string) => void;
-  readonly onExtendSubscription?: (
-    userId: string,
-    payload: { days?: number; newDate?: string; activate: boolean }
-  ) => Promise<void>;
   readonly onResetPassword?: (userId: string, newPassword: string) => Promise<boolean>;
+  readonly onRefreshData?: () => void;
 }
 
 // ─── Constants ──────────────────────────────────────────────────────────────
@@ -65,9 +60,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({
   onOpenUserModal,
   onDeleteUser,
   onToggleStatus,
-  onUpdateSubscription,
-  onExtendSubscription,
   onResetPassword,
+  onRefreshData,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
@@ -76,9 +70,6 @@ export const UsersTab: React.FC<UsersTabProps> = ({
 
   // Detail modal state
   const [detailUser, setDetailUser] = useState<UserType | null>(null);
-
-  // Legacy extend/reset state (from table row actions)
-  const [userToExtend, setUserToExtend] = useState<UserType | null>(null);
   const [userToResetPassword, setUserToResetPassword] = useState<UserType | null>(null);
 
   // ── Filtering ────────────────────────────────────────────────────────────
@@ -356,7 +347,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({
                             ? "Pusat"
                             : u.role === "marketing"
                             ? "IndoTech Internal"
-                            : u.tenantName ?? "—"}
+                            : u.tenantName ?? "-"}
                         </span>
                       </td>
 
@@ -502,36 +493,20 @@ export const UsersTab: React.FC<UsersTabProps> = ({
         isOpen={detailUser !== null}
         user={detailUser}
         tenant={
-          detailUser?.tenantId
-            ? tenants.find((t) => t.id === detailUser.tenantId) ?? null
+          detailUser
+            ? tenants.find((t) => t.id === detailUser.tenantId || t.userId === detailUser.id) ?? null
             : null
         }
         onClose={() => setDetailUser(null)}
         onToggleStatus={(userId, currentStatus) => {
           onToggleStatus(userId, currentStatus);
-          // Refresh detail user from updated list immediately via prop reconciliation
         }}
         onDeleteUser={(id) => {
           onDeleteUser(id);
           setDetailUser(null);
         }}
-        onExtendSubscription={onExtendSubscription}
-        onUpdateSubscription={onUpdateSubscription}
         onResetPassword={onResetPassword}
-      />
-
-      {/* Legacy standalone modals (kept for backward compat, opened only from modal footer) */}
-      <ExtendSubscriptionModal
-        isOpen={!!userToExtend}
-        user={userToExtend}
-        onClose={() => setUserToExtend(null)}
-        onExtend={async (userId, payload) => {
-          if (onExtendSubscription) {
-            await onExtendSubscription(userId, payload);
-          } else if (payload.newDate) {
-            onUpdateSubscription(userId, payload.newDate);
-          }
-        }}
+        onRefreshData={onRefreshData}
       />
 
       <ResetPasswordModal

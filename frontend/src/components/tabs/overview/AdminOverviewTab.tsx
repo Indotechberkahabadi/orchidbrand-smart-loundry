@@ -346,7 +346,7 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
         {/* Dynamic Omset Periode Terpilih */}
         <div className="bg-gradient-to-br from-indigo-50/80 via-white to-white p-4 sm:p-5 rounded-2xl border border-indigo-200/90 shadow-2xs hover:shadow-xs hover:border-indigo-300 transition">
           <div className="flex items-center justify-between text-xs text-indigo-900 font-bold">
-            <span>Omset {networkTrend.periodLabel}</span>
+            <span>Nilai Order Masuk ({networkTrend.periodLabel})</span>
             <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
               <ShoppingBag className="w-4 h-4" />
             </div>
@@ -478,16 +478,16 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
             <AreaLineChart
               title={
                 selectedTenantObj
-                  ? `Tren Omset: ${selectedTenantObj.outletName}`
-                  : `Tren Omset Jaringan Laundry`
+                  ? `Tren Nilai Order Masuk: ${selectedTenantObj.outletName}`
+                  : `Tren Nilai Order Masuk Jaringan Laundry`
               }
-              subtitle={`Total nilai transaksi cucian pada rentang ${networkTrend.periodLabel}`}
+              subtitle={`Akumulasi nilai nota masuk (akrual) pada ${networkTrend.periodLabel}`}
               data={networkTrend.chartData}
               height={230}
               currencyPrefix="Rp "
               color="#2563eb"
               summaryMetrics={{
-                totalLabel: `Total Omset (${networkTrend.periodLabel})`,
+                totalLabel: `Total Nilai Order Masuk (${networkTrend.periodLabel})`,
                 totalValue: networkTrend.totalOmset,
                 avgLabel: "Rata-rata Harian",
                 avgValue: networkTrend.averageOmset,

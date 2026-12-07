@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { changeLifecycle } from "../services/accountLifecycle";
 import { commissionAdjustments, requestWithdrawal, processWithdrawal } from "../services/financialReview";
 import { Hono } from "hono";
@@ -6,13 +7,14 @@ import {
   users,
   marketingProfiles,
   referralCodes,
+  referralAssignments,
   marketingCommissions,
   marketingWithdrawals,
   tenants,
   subscriptionInvoices,
   platformCashflow,
 } from "../db/schema";
-import { eq, desc, and, sql } from "drizzle-orm";
+import { eq, desc, and, sql, isNull } from "drizzle-orm";
 import { authMiddleware, getUser } from "../middleware/auth";
 import { requireRole } from "../middleware/rbac";
 import { newId } from "../utils/id";
@@ -57,17 +59,34 @@ marketingRoutes.get("/me", requireRole(["marketing", "superadmin"]), async (c) =
       .where(eq(referralCodes.marketingProfileId, profile.id))
       .orderBy(desc(referralCodes.createdAt));
 
-    // Ambil daftar tenant yang menggunakan kode referral milik marketing ini
-    const allTenants = await db.select().from(tenants).orderBy(desc(tenants.createdAt));
+    // Ambil daftar tenant unik per Owner yang memakai kode referral marketing ini
+    const allTenants = await db
+      .select()
+      .from(tenants)
+      .where(isNull(tenants.archivedAt))
+      .orderBy(tenants.createdAt, tenants.id);
+    const activeAssignments = await db
+      .select({ ownerId: referralAssignments.ownerId, referralCodeId: referralAssignments.referralCodeId })
+      .from(referralAssignments)
+      .where(eq(referralAssignments.active, true));
+
     const codeIdSet = new Set(codes.map((c) => c.id));
     const codeMap = new Map(codes.map((c) => [c.id, c.code]));
+    const assignmentByOwner = new Map(activeAssignments.map((a) => [a.ownerId, a.referralCodeId]));
 
-    const associatedTenants = allTenants.filter(
-      (t) => t.referralCodeId && codeIdSet.has(t.referralCodeId)
-    );
+    // Konsolidasikan cabang agar 1 Owner = 1 pelanggan referral yang akurat
+    const primaryBranchByOwner = new Map<string, typeof allTenants[number]>();
+    for (const t of allTenants) {
+      const assignedCodeId = assignmentByOwner.get(t.userId) ?? t.referralCodeId;
+      if (!assignedCodeId || !codeIdSet.has(assignedCodeId)) continue;
+      if (!primaryBranchByOwner.has(t.userId)) {
+        primaryBranchByOwner.set(t.userId, { ...t, referralCodeId: assignedCodeId });
+      }
+    }
+    const associatedTenants = Array.from(primaryBranchByOwner.values());
 
     const codesWithTenants = codes.map((rc) => {
-      const tenantList = allTenants.filter((t) => t.referralCodeId === rc.id);
+      const tenantList = associatedTenants.filter((t) => t.referralCodeId === rc.id);
       return {
         ...rc,
         tenantCount: tenantList.length,
@@ -201,15 +220,20 @@ marketingRoutes.get("/profiles", requireRole(["superadmin"]), async (c) => {
       pendingMap.set(pw.marketingProfileId, (pendingMap.get(pw.marketingProfileId) || 0) + pw.amount);
     }
 
-    const profilesWithBalance = allProfiles.map((p) => {
-      const pendingWithdrawn = pendingMap.get(p.id) || 0;
-      const availableBalance = Math.max(0, (p.totalEarned || 0) - (p.totalWithdrawn || 0) - pendingWithdrawn);
-      return {
-        ...p,
-        pendingWithdrawals: pendingWithdrawn,
-        availableBalance,
-      };
-    });
+    const profilesWithBalance = await Promise.all(
+      allProfiles.map(async (p) => {
+        const pendingWithdrawn = pendingMap.get(p.id) || 0;
+        const adjustmentsTotal = await commissionAdjustments(p.id);
+        const effectiveTotalEarned = Math.max(0, (p.totalEarned || 0) - adjustmentsTotal);
+        const availableBalance = Math.max(0, effectiveTotalEarned - (p.totalWithdrawn || 0) - pendingWithdrawn);
+        return {
+          ...p,
+          totalEarned: effectiveTotalEarned,
+          pendingWithdrawals: pendingWithdrawn,
+          availableBalance,
+        };
+      }),
+    );
 
     return c.json({ success: true, data: profilesWithBalance });
   } catch (err: any) {
@@ -243,6 +267,14 @@ marketingRoutes.post("/profiles", requireRole(["superadmin"]), async (c) => {
       );
     }
 
+    const trimmedPassword = typeof password === "string" ? password.trim() : "";
+    if (trimmedPassword.length < 10 || trimmedPassword.length > 128) {
+      return c.json(
+        { success: false, message: "Kata sandi minimal 10 karakter dan maksimal 128 karakter" },
+        400
+      );
+    }
+
     const cleanEmail = String(email).trim().toLowerCase();
 
     // Cek email duplikat
@@ -251,77 +283,78 @@ marketingRoutes.post("/profiles", requireRole(["superadmin"]), async (c) => {
       return c.json({ success: false, message: "Email sudah terdaftar dalam sistem" }, 400);
     }
 
-    const passwordHash = await Bun.password.hash(password, { algorithm: "bcrypt", cost: 10 });
+    const passwordHash = await Bun.password.hash(trimmedPassword, { algorithm: "bcrypt", cost: 12 });
     const userId = newId("usr-mkt");
     const profileId = newId("mkt-prof");
-    const today = new Date().toISOString();
+    const nowIso = new Date().toISOString();
 
-    // Buat User
-    await db.insert(users).values({
-      id: userId,
-      name: String(name).trim(),
-      email: cleanEmail,
-      passwordHash,
-      role: "marketing",
-      status: "active",
-      createdAt: today,
-    });
+    const createdResult = await db.transaction(async (tx) => {
+      await tx.insert(users).values({
+        id: userId,
+        name: String(name).trim(),
+        email: cleanEmail,
+        passwordHash,
+        role: "marketing",
+        status: "active",
+        createdAt: nowIso,
+      });
 
-    // Buat Profil Marketing
-    const [profile] = await db
-      .insert(marketingProfiles)
-      .values({
-        id: profileId,
-        userId,
-        phone: String(phone).trim(),
-        bankName: bankName ? String(bankName).trim() : null,
-        bankAccountNumber: bankAccountNumber ? String(bankAccountNumber).trim() : null,
-        bankAccountName: bankAccountName ? String(bankAccountName).trim() : null,
-        commissionRateDefault: Number(commissionRateDefault) || 5000,
-        totalEarned: 0,
-        totalWithdrawn: 0,
-        notes: notes ? String(notes).trim() : null,
-        createdAt: today,
-        updatedAt: today,
-      })
-      .returning();
+      const [profile] = await tx
+        .insert(marketingProfiles)
+        .values({
+          id: profileId,
+          userId,
+          phone: String(phone).trim(),
+          bankName: bankName ? String(bankName).trim() : null,
+          bankAccountNumber: bankAccountNumber ? String(bankAccountNumber).trim() : null,
+          bankAccountName: bankAccountName ? String(bankAccountName).trim() : null,
+          commissionRateDefault: Number(commissionRateDefault) || 5000,
+          totalEarned: 0,
+          totalWithdrawn: 0,
+          notes: notes ? String(notes).trim() : null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .returning();
 
-    // Generate 6-karakter kode referral unik (huruf & angka kapital acak)
-    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let generatedCode = "";
-    let isUnique = false;
-    while (!isUnique) {
-      let candidate = "";
-      for (let i = 0; i < 6; i++) {
-        candidate += chars.charAt(Math.floor(Math.random() * chars.length));
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let generatedCode = "";
+      let isUnique = false;
+      while (!isUnique) {
+        let candidate = "";
+        for (let i = 0; i < 6; i++) {
+          candidate += chars.charAt(crypto.randomInt(chars.length));
+        }
+        const dup = await tx
+          .select({ id: referralCodes.id })
+          .from(referralCodes)
+          .where(eq(sql`UPPER(${referralCodes.code})`, candidate));
+        if (dup.length === 0) {
+          generatedCode = candidate;
+          isUnique = true;
+        }
       }
-      const existing = await db
-        .select()
-        .from(referralCodes)
-        .where(eq(sql`UPPER(${referralCodes.code})`, candidate));
-      if (existing.length === 0) {
-        generatedCode = candidate;
-        isUnique = true;
-      }
-    }
 
-    const codeId = newId("ref-code");
-    await db.insert(referralCodes).values({
-      id: codeId,
-      code: generatedCode,
-      name: `Kode Referral ${String(name).trim()}`,
-      description: `Diskon Rp 5.000 per bulan dari harga normal Rp 60.000. Insentif Rp 5.000/bulan untuk ${String(name).trim()}.`,
-      discountType: "fixed",
-      discountValue: 5000,
-      commissionType: "fixed",
-      commissionValue: 5000,
-      maxUsage: null,
-      currentUsage: 0,
-      isActive: "true",
-      appliesToAllTenants: "true",
-      marketingProfileId: profile.id,
-      createdByUserId: userId,
-      createdAt: today,
+      const codeId = newId("ref-code");
+      await tx.insert(referralCodes).values({
+        id: codeId,
+        code: generatedCode,
+        name: `Kode Referral ${String(name).trim()}`,
+        description: `Diskon Rp 5.000 per periode dari harga normal Rp 60.000. Insentif Rp 5.000/periode untuk ${String(name).trim()}.`,
+        discountType: "fixed",
+        discountValue: 5000,
+        commissionType: "fixed",
+        commissionValue: 5000,
+        maxUsage: null,
+        currentUsage: 0,
+        isActive: "true",
+        appliesToAllTenants: "true",
+        marketingProfileId: profile.id,
+        createdByUserId: userId,
+        createdAt: nowIso,
+      });
+
+      return { profile, generatedCode };
     });
 
     return c.json({
@@ -329,10 +362,10 @@ marketingRoutes.post("/profiles", requireRole(["superadmin"]), async (c) => {
       message: "Anggota tim marketing berhasil didaftarkan dan kode referral resmi otomatis dibuat",
       data: {
         userId,
-        profileId: profile.id,
+        profileId: createdResult.profile.id,
         name,
         email: cleanEmail,
-        referralCode: generatedCode,
+        referralCode: createdResult.generatedCode,
       },
     });
   } catch (err: any) {

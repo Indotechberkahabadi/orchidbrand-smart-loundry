@@ -128,7 +128,7 @@ subscriptionRoutes.get("/invoices/:id/qris", requireRole(["superadmin", "tenant_
  * 2. GET /api/subscription/summary
  * Ringkasan masa aktif langganan & status trial outlet
  */
-subscriptionRoutes.get("/summary", async (c) => {
+subscriptionRoutes.get("/summary", requireRole(["superadmin", "tenant_owner"]), async (c) => {
   try {
     const user = getUser(c);
     let targetTenantId = user.tenantId;
@@ -240,14 +240,26 @@ subscriptionRoutes.post("/invoices/:id/proof", requireRole(["superadmin", "tenan
  * 5. GET /api/subscription/invoices
  * Daftar riwayat invoice
  */
-subscriptionRoutes.get("/invoices", async (c) => {
+subscriptionRoutes.get("/invoices", requireRole(["superadmin", "tenant_owner"]), async (c) => {
   try {
     const user = getUser(c);
     if (user.role === "superadmin") await expireSubscriptionInvoices();
     else await expireOwnerInvoices(user.userId);
     const status = c.req.query("status");
 
-    let query = db
+    const conditions = [];
+    if (user.role !== "superadmin") {
+      conditions.push(eq(subscriptionInvoices.userId, user.userId));
+    }
+    if (status === "review_required") {
+      conditions.push(
+        sql`(${subscriptionInvoices.status} = 'review_required' OR (${subscriptionInvoices.status} = 'paid' AND COALESCE(${subscriptionInvoices.activationStatus}, '') NOT IN ('active', 'refunded')))`,
+      );
+    } else if (status) {
+      conditions.push(eq(subscriptionInvoices.status, status));
+    }
+
+    const filtered = await db
       .select({
         id: subscriptionInvoices.id,
         invoiceNo: subscriptionInvoices.invoiceNo,
@@ -288,23 +300,8 @@ subscriptionRoutes.get("/invoices", async (c) => {
       .leftJoin(users, eq(subscriptionInvoices.userId, users.id))
       .leftJoin(plans, eq(subscriptionInvoices.planId, plans.id))
       .leftJoin(referralCodes, eq(subscriptionInvoices.referralCodeId, referralCodes.id))
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(subscriptionInvoices.createdAt));
-
-    const records = await query;
-    let filtered = records;
-
-    // Jika bukan superadmin, hanya lihat invoice milik tenant-nya sendiri
-    if (user.role !== "superadmin") {
-      filtered = filtered.filter((r) => r.userId === user.userId);
-    }
-
-    if (status === "review_required") {
-      filtered = filtered.filter(
-        (r) => r.status === "review_required" || (r.status === "paid" && !["active", "refunded"].includes(r.activationStatus || "")),
-      );
-    } else if (status) {
-      filtered = filtered.filter((r) => r.status === status);
-    }
 
     return c.json({ success: true, data: filtered.map(presentInvoice) });
   } catch (err: any) {
@@ -460,5 +457,15 @@ subscriptionRoutes.post("/invoices/:id/adjustments", requireRole(["superadmin"])
 subscriptionRoutes.post("/invoices/:id/review-activation", requireRole(["superadmin"]), async c => {
   try { const { reviewInvoiceActivation }=await import("../services/subscriptionService"); return c.json({success:true,data:await reviewInvoiceActivation(c.req.param("id")!,getUser(c).userId,await c.req.json())}); }
   catch(error){return c.json({success:false,message:error instanceof Error?error.message:"Review gagal"},409);}
+});
+subscriptionRoutes.post("/invoices/:id/confirm-zero", requireRole(["superadmin", "tenant_owner"]), async c => {
+  try {
+    const { confirmZeroAmountInvoice } = await import("../services/subscriptionService");
+    const actor = getUser(c);
+    const result = await confirmZeroAmountInvoice(c.req.param("id")!, actor.userId, actor.role === "superadmin");
+    return c.json({ success: true, message: "Langganan Rp 0 berhasil dikonfirmasi & diaktifkan.", data: result });
+  } catch (error) {
+    return c.json({ success: false, message: error instanceof Error ? error.message : "Konfirmasi Rp 0 gagal" }, 409);
+  }
 });
 export default subscriptionRoutes;

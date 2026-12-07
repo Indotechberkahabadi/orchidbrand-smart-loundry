@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { X, CheckCircle2, AlertTriangle, AlertCircle, Calculator, Clock, Store } from "lucide-react";
 import { CashierShift } from "../../types";
 import { ModalWrapper } from "../common/ModalWrapper";
+import { useToast } from "../common/ToastContext";
 
 interface CloseShiftModalProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
   currentShift,
   onConfirmClose,
 }) => {
+  const toast = useToast();
   const [actualCashInput, setActualCashInput] = useState<number | "">("");
   const [notes, setNotes] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -32,7 +34,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hasInput) {
-      alert("Silakan masukkan jumlah uang fisik riil di laci kasir");
+      toast.warning("Saldo Laci Belum Diisi", "Silakan masukkan jumlah uang fisik riil di laci kasir.");
       return;
     }
     setIsSubmitting(true);

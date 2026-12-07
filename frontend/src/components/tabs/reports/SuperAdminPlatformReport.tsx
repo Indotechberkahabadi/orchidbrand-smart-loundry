@@ -13,6 +13,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Tenant, User, Order } from "../../../types";
+import { businessDateKey } from "../../../utils/businessDate";
 import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
 
 interface SuperAdminPlatformReportProps {
@@ -40,11 +41,12 @@ export const SuperAdminPlatformReport: React.FC<SuperAdminPlatformReportProps> =
       let daysRemaining: number | null = null;
       let subscriptionStatus: "active" | "expiring_soon" | "expired" = "active";
 
-      const subDateStr = tenant.subscriptionUntil || owner?.subscriptionUntil;
+      const subDateStr = owner?.subscriptionUntil || tenant.subscriptionUntil;
       if (subDateStr) {
-        const subDate = new Date(subDateStr);
-        const diffMs = subDate.getTime() - now.getTime();
-        daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+        const subKey = businessDateKey(subDateStr);
+        const todayKey = businessDateKey(now);
+        const diffMs = Date.parse(`${subKey}T00:00:00Z`) - Date.parse(`${todayKey}T00:00:00Z`);
+        daysRemaining = Math.round(diffMs / 86400000);
         if (daysRemaining < 0) {
           subscriptionStatus = "expired";
         } else if (daysRemaining <= 7) {
@@ -56,10 +58,11 @@ export const SuperAdminPlatformReport: React.FC<SuperAdminPlatformReportProps> =
         subscriptionStatus = tenant.status === "active" ? "active" : "expired";
       }
 
-      const tenantOrders = orders.filter((o) => o.tenantId === tenant.id);
-      const totalOmset = tenantOrders
-        .filter((o) => o.paymentStatus === "paid")
-        .reduce((sum, o) => sum + o.totalAmount, 0);
+      const tenantOrders = orders.filter((o) => o.tenantId === tenant.id && o.status !== "cancelled");
+      const totalOmset = tenantOrders.reduce((sum, o) => {
+        const settled = (o.cashEntries || []).reduce((s, e) => s + (e.kind === "receipt" ? e.amount : -e.amount), 0);
+        return sum + ((o.cashEntries && o.cashEntries.length > 0) ? settled : (o.paymentStatus === "paid" ? o.totalAmount : 0));
+      }, 0);
 
       return {
         ...tenant,

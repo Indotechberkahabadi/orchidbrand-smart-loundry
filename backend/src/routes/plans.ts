@@ -80,6 +80,11 @@ planRoutes.post("/", requireRole(["superadmin"]), async (c) => {
 
     const config = planConfiguration.safeParse(body);
     if (!config.success) return c.json({ success: false, message: config.error.issues[0].message }, 400);
+    const extraNums = {
+      maxWaNumbers: Math.max(0, Math.min(100, Math.round(Number(maxWaNumbers) || 1))),
+      aiTokenQuotaDaily: Math.max(0, Math.min(100000, Math.round(Number(aiTokenQuotaDaily) || 100))),
+      sortOrder: Math.round(Number(sortOrder) || 0),
+    };
     const cleanCode = String(code).trim().toLowerCase();
 
     // Cek duplikasi kode
@@ -101,12 +106,9 @@ planRoutes.post("/", requireRole(["superadmin"]), async (c) => {
         durationMonths: Number(durationMonths) || 1,
         ...config.data,
         features: features ? JSON.stringify(features) : null,
-        maxWaNumbers: Number(maxWaNumbers) || 1,
-
-        aiTokenQuotaDaily: Number(aiTokenQuotaDaily) || 100,
+        ...extraNums,
         isTrialAllowed: String(isTrialAllowed) === "false" ? "false" : "true",
         isActive: String(isActive) === "false" ? "false" : "true",
-        sortOrder: Number(sortOrder) || 0,
         createdAt: nowIso,
         updatedAt: nowIso,
       })
@@ -170,15 +172,15 @@ planRoutes.put("/:id", requireRole(["superadmin"]), async (c) => {
             : JSON.stringify(body.features)
           : existing.features,
       maxWaNumbers:
-        body.maxWaNumbers !== undefined ? Number(body.maxWaNumbers) : existing.maxWaNumbers,
+        body.maxWaNumbers !== undefined ? Math.max(0, Math.min(100, Math.round(Number(body.maxWaNumbers)))) : existing.maxWaNumbers,
       maxStaff: body.maxStaff !== undefined ? Number(body.maxStaff) : existing.maxStaff,
       aiTokenQuotaDaily:
         body.aiTokenQuotaDaily !== undefined
-          ? Number(body.aiTokenQuotaDaily)
+          ? Math.max(0, Math.min(100000, Math.round(Number(body.aiTokenQuotaDaily))))
           : existing.aiTokenQuotaDaily,
       isTrialAllowed:
-        body.isTrialAllowed !== undefined ? String(body.isTrialAllowed) : existing.isTrialAllowed,
-      isActive: body.isActive !== undefined ? String(body.isActive) : existing.isActive,
+        body.isTrialAllowed !== undefined ? (String(body.isTrialAllowed) === "false" ? "false" : "true") : existing.isTrialAllowed,
+      isActive: body.isActive !== undefined ? (String(body.isActive) === "false" ? "false" : "true") : existing.isActive,
       sortOrder: body.sortOrder !== undefined ? Number(body.sortOrder) : existing.sortOrder,
       updatedAt: new Date().toISOString(),
     };

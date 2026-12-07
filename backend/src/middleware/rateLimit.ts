@@ -1,4 +1,5 @@
 import type { Context, Next } from "hono";
+import { getConnInfo } from "hono/bun";
 
 interface RateLimitRecord {
   count: number;
@@ -17,15 +18,43 @@ interface RateLimitOptions {
  * Menggunakan cleanup otomatis berkala agar tidak memicu memory leak.
  */
 const rateLimitStore = new Map<string, RateLimitRecord>();
+const MAX_RATE_LIMIT_KEYS = 20000;
 
-// Cleanup timer setiap 5 menit
-setInterval(() => {
-  const now = Date.now();
+function pruneRateLimitStore(now: number) {
   for (const [key, record] of rateLimitStore.entries()) {
     if (record.resetTime <= now) {
       rateLimitStore.delete(key);
     }
   }
+  while (rateLimitStore.size > MAX_RATE_LIMIT_KEYS) {
+    const oldestKey = rateLimitStore.keys().next().value;
+    if (!oldestKey) break;
+    rateLimitStore.delete(oldestKey);
+  }
+}
+
+function resolveClientIp(c: Context): string {
+  if (process.env.TRUST_PROXY === "true") {
+    const realIp = c.req.header("x-real-ip")?.trim();
+    if (realIp) return realIp;
+    const forwarded = c.req.header("x-forwarded-for");
+    if (forwarded) {
+      const candidate = forwarded.split(",")[0]?.trim();
+      if (candidate) return candidate;
+    }
+  }
+  try {
+    const remoteIp = getConnInfo(c)?.remote?.address?.trim();
+    if (remoteIp) return remoteIp;
+  } catch {
+    // Request came through test harness app.request() without an underlying Bun server socket.
+  }
+  return "direct-client";
+}
+
+// Cleanup timer setiap 5 menit
+setInterval(() => {
+  pruneRateLimitStore(Date.now());
 }, 5 * 60 * 1000).unref();
 
 export function rateLimit(options: RateLimitOptions = {}) {
@@ -35,13 +64,15 @@ export function rateLimit(options: RateLimitOptions = {}) {
     options.message ?? "Terlalu banyak permintaan, silakan coba lagi beberapa saat lagi.";
 
   return async (c: Context, next: Next) => {
-    // Only the isolated reverse proxy may supply this header. Direct backend ports stay private.
-    const ip = process.env.TRUST_PROXY === "true" ? (c.req.header("x-real-ip") || "unknown-proxy") : "direct-client";
+    const ip = resolveClientIp(c);
     const key = options.keyGenerator
       ? options.keyGenerator(c)
       : `${ip}:${c.req.path}`;
 
     const now = Date.now();
+    if (rateLimitStore.size >= MAX_RATE_LIMIT_KEYS && !rateLimitStore.has(key)) {
+      pruneRateLimitStore(now);
+    }
     let record = rateLimitStore.get(key);
 
     if (!record || record.resetTime <= now) {

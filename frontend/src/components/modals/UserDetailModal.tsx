@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { User as UserType, Role, Tenant } from "../../types";
 import { checkUserActiveStatus } from "../../utils/subscriptionUtils";
-import { ExtendSubscriptionModal } from "./ExtendSubscriptionModal";
+import { AdminExtendModal } from "./AdminExtendModal";
 import { ResetPasswordModal } from "./ResetPasswordModal";
 
 // --- Types -----------------------------------------------------------------
@@ -28,12 +28,8 @@ interface UserDetailModalProps {
     currentStatus: "active" | "inactive"
   ) => void;
   readonly onDeleteUser: (id: string) => void;
-  readonly onExtendSubscription?: (
-    userId: string,
-    payload: { days?: number; newDate?: string; activate: boolean }
-  ) => Promise<void>;
-  readonly onUpdateSubscription?: (userId: string, subscriptionUntil: string) => void;
   readonly onResetPassword?: (userId: string, newPassword: string) => Promise<boolean>;
+  readonly onRefreshData?: () => void;
 }
 
 // --- Role config -----------------------------------------------------------
@@ -102,9 +98,8 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
   onClose,
   onToggleStatus,
   onDeleteUser,
-  onExtendSubscription,
-  onUpdateSubscription,
   onResetPassword,
+  onRefreshData,
 }) => {
   const [showExtend, setShowExtend] = useState(false);
   const [showResetPw, setShowResetPw] = useState(false);
@@ -270,8 +265,10 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={() => setShowExtend(true)}
-                  className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50 text-xs font-semibold transition cursor-pointer"
+                  disabled={!tenant}
+                  onClick={() => tenant && setShowExtend(true)}
+                  title={tenant ? "Perpanjang langganan melalui billing admin" : "Outlet belum tersedia untuk owner ini"}
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50 text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Calendar className="w-3.5 h-3.5" />
                   Perpanjang Masa Aktif
@@ -386,16 +383,12 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
         </div>
       </div>
 
-      <ExtendSubscriptionModal
+      <AdminExtendModal
         isOpen={showExtend}
-        user={user}
+        tenant={tenant || null}
         onClose={() => setShowExtend(false)}
-        onExtend={async (userId, payload) => {
-          if (onExtendSubscription) {
-            await onExtendSubscription(userId, payload);
-          } else if (payload.newDate && onUpdateSubscription) {
-            onUpdateSubscription(userId, payload.newDate);
-          }
+        onSuccess={() => {
+          onRefreshData?.();
           setShowExtend(false);
         }}
       />

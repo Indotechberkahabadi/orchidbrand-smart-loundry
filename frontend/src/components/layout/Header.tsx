@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { Menu, RefreshCw, ChevronRight } from "lucide-react";
 import { TabType, Role, User, CashierShift } from "../../types";
 import { WAStatusData } from "../../hooks/useWhatsAppGateway";
@@ -67,6 +67,33 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenTutorialModal,
 }) => {
   const activeStatus = checkUserActiveStatus(currentUser);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof document === "undefined") return;
+
+    const syncHeight = () => {
+      document.documentElement.style.setProperty("--app-header-height", `${el.offsetHeight}px`);
+    };
+
+    syncHeight();
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", syncHeight);
+      return () => {
+        window.removeEventListener("resize", syncHeight);
+        document.documentElement.style.removeProperty("--app-header-height");
+      };
+    }
+
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty("--app-header-height");
+    };
+  }, []);
 
   const currentTabName =
     activeTab === "reports"
@@ -88,11 +115,12 @@ export const Header: React.FC<HeaderProps> = ({
       : tabBreadcrumbs[activeTab] || "Dashboard";
 
   return (
-    <div className="sticky top-0 z-20 no-print">
+    <div ref={rootRef} className="sticky top-0 z-20 no-print">
       {currentUserRole !== "superadmin" && currentUserRole !== "marketing" && currentUser && (
         <TrialBanner
           userId={currentUser.id}
           isTrial={Boolean(currentUser.isTrial)}
+          isExpired={activeStatus.isExpired}
           daysRemaining={activeStatus.daysRemaining}
           subscriptionUntil={currentUser.subscriptionUntil}
           setActiveTab={setActiveTab || (() => {})}

@@ -5,6 +5,15 @@ import { ShadcnDataTable, ColumnDef } from "../common/ShadcnDataTable";
 import { ResetPasswordModal } from "../modals/ResetPasswordModal";
 import { EditTenantModal } from "../modals/EditTenantModal";
 import { AdminExtendModal } from "../modals/AdminExtendModal";
+import { businessDateKey, WIB_TIME_ZONE } from "../../utils/businessDate";
+
+function diffWibDaysFromToday(dateStr?: string | null): number | null {
+  if (!dateStr) return null;
+  const expKey = businessDateKey(dateStr);
+  if (!expKey) return null;
+  const todayKey = businessDateKey(new Date());
+  return Math.round((Date.parse(`${expKey}T00:00:00Z`) - Date.parse(`${todayKey}T00:00:00Z`)) / 86400000);
+}
 
 interface TenantsTabProps {
   tenants: Tenant[];
@@ -42,15 +51,15 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({
 
   const activeTenantsCount = tenants.filter((t) => {
     const isInactive = t.status === "inactive";
-    const isExpired = t.subscriptionUntil && new Date(t.subscriptionUntil).getTime() < Date.now();
+    const diff = diffWibDaysFromToday(t.subscriptionUntil);
+    const isExpired = diff === null || diff < 0;
     return !isInactive && !isExpired;
   }).length;
 
   const expiringOrExpiredCount = tenants.filter((t) => {
     if (t.status === "inactive") return true;
-    if (!t.subscriptionUntil) return false;
-    const diff = new Date(t.subscriptionUntil).getTime() - Date.now();
-    return diff <= 7 * 86400000;
+    const diff = diffWibDaysFromToday(t.subscriptionUntil);
+    return diff === null || diff <= 7;
   }).length;
 
   const filteredTenants = tenants.filter((t) => {
@@ -185,23 +194,22 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({
       className: "min-w-[140px] whitespace-nowrap",
       cell: (t) => {
         const isActive = (t.status || "active") === "active";
-        const dateStr = t.subscriptionUntil || "2026-12-31";
-        const expDate = new Date(dateStr);
-        const diffDays = Math.ceil((expDate.getTime() - Date.now()) / 86400000);
-        const isExpired = diffDays < 0;
-        const isExpiringSoon = diffDays <= 7 && diffDays >= 0;
+        const diffDays = diffWibDaysFromToday(t.subscriptionUntil);
+        const expDate = t.subscriptionUntil ? new Date(`${businessDateKey(t.subscriptionUntil)}T00:00:00+07:00`) : null;
+        const isExpired = diffDays === null || diffDays < 0;
+        const isExpiringSoon = diffDays !== null && diffDays <= 7 && diffDays >= 0;
 
-        if (!isActive || isExpired) {
+        if (!isActive || isExpired || !expDate) {
           return (
             <div className="flex flex-col items-center">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600">
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                {!isActive ? "Nonaktif" : "Kedaluwarsa"}
+                {!isActive ? "Nonaktif" : t.subscriptionUntil ? "Kedaluwarsa" : "Belum Aktif"}
               </span>
               <span className="text-[10px] text-rose-500/80 font-mono mt-0.5">
-                {t.subscriptionUntil
-                  ? `Habis ${expDate.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}`
-                  : "Masa aktif habis"}
+                {expDate
+                  ? `Habis ${expDate.toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE, day: "numeric", month: "short", year: "numeric" })}`
+                  : "Belum berlangganan"}
               </span>
             </div>
           );
@@ -215,7 +223,7 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({
                 Kritis ({diffDays}h lagi)
               </span>
               <span className="text-[10px] text-amber-700/80 font-mono mt-0.5">
-                s.d {expDate.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}
+                s.d {expDate.toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE, day: "numeric", month: "short", year: "numeric" })}
               </span>
             </div>
           );
@@ -228,9 +236,7 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({
               Aktif
             </span>
             <span className="text-[10px] text-zinc-400 font-mono mt-0.5">
-              {t.subscriptionUntil
-                ? `s.d ${expDate.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}`
-                : "Permanen"}
+              s.d {expDate.toLocaleDateString("id-ID", { timeZone: WIB_TIME_ZONE, day: "numeric", month: "short", year: "numeric" })}
             </span>
           </div>
         );

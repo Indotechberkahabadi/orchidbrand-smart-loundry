@@ -129,7 +129,16 @@ platformCashflowRoutes.post("/", async (c) => {
 platformCashflowRoutes.delete("/:id", async (c) => {
   try {
     const id = c.req.param("id");
-    await db.delete(platformCashflow).where(eq(platformCashflow.id, id));
+    if (/^(subpcf-|withdrawal:|adjustment:|duplicate:|manual-receipt:)/.test(id)) {
+      return c.json({
+        success: false,
+        message: "Catatan otomatis langganan, pencairan komisi, atau refund tidak dapat dihapus langsung.",
+      }, 409);
+    }
+    const deleted = await db.delete(platformCashflow).where(eq(platformCashflow.id, id)).returning({ id: platformCashflow.id });
+    if (deleted.length === 0) {
+      return c.json({ success: false, message: "Catatan kas platform tidak ditemukan" }, 404);
+    }
     return c.json({ success: true, message: "Catatan kas platform berhasil dihapus" });
   } catch (err: any) {
     return c.json({ success: false, message: err.message }, 500);

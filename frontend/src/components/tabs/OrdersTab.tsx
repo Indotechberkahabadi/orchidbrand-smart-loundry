@@ -10,28 +10,20 @@ import {
   CheckCircle,
   Lock,
   Clock,
-  CheckCircle2,
-  ShoppingBag,
   History,
   RefreshCw,
   X,
   BarChart3,
-  ChevronDown,
-  ChevronUp,
 } from "lucide-react";
 import WhatsAppIcon from "../common/WhatsAppIcon";
 import { ModalWrapper } from "../common/ModalWrapper";
 import { OrderFinancialModal } from "../modals/OrderFinancialModal";
 import { canReceiveOrderPayment, orderPaymentLabel } from "../../utils/orderCash";
-import { WIB_TIME_ZONE } from "../../utils/businessDate";
-import { Order, OrderStatus, DateFilterPreset, Role, Tenant } from "../../types";
-import {
-  ShadcnDataTable,
-  ColumnDef,
-  filterByDatePreset,
-} from "../common/ShadcnDataTable";
+import { businessDateKey, WIB_TIME_ZONE } from "../../utils/businessDate";
+import { Order, Role, Tenant } from "../../types";
+import { DataTable, DataTableColumn } from "../common/DataTable";
+import { CompactMetricStrip, PageToolbar } from "../common/PageToolbar";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
-import { FilterChoiceGroup, FilterPanel } from "../common/FilterPanel";
 import { DonutChart, BarChart, StatProgressBar } from "../common/Charts";
 import { DashboardPeriod, generateVolumeData } from "../../utils/dashboardPeriodUtils";
 
@@ -86,14 +78,10 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 
   const [sendingWaId, setSendingWaId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [datePreset, setDatePreset] = useState<DateFilterPreset>("all");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [paymentFilter, setPaymentFilter] = useState<string>("all");
-  const [tenantFilter, setTenantFilter] = useState<string>("all");
   const [quickPayOrder, setQuickPayOrder] = useState<Order | null>(null);
   const [financialOrder, setFinancialOrder] = useState<Order | null>(null);
   const [savingPayment, setSavingPayment] = useState(false);
-  const [showAnalytics, setShowAnalytics] = useState(true);
+  const [showAnalytics, setShowAnalytics] = useState(false);
 
   // Status distribution for cashier
   const cashierStatusData = useMemo(() => {
@@ -125,10 +113,9 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   // Dynamic order volume based on selected period
   const cashierVolume = useMemo(() => {
     return generateVolumeData(orders, chartPeriod, {
-      tenantId: tenantFilter !== "all" ? tenantFilter : undefined,
       defaultColor: "#2563eb",
     });
-  }, [orders, chartPeriod, tenantFilter]);
+  }, [orders, chartPeriod]);
 
   const isOrderOverdue = (order: Order) =>
     order.status === "ready" &&
@@ -143,38 +130,15 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         order.status !== "cancelled"
     );
 
-  // Filtering data
-  const filteredOrders = orders.filter((order) => {
-    const matchSearch =
-      order.invoiceNo.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (order.customer?.name &&
-        order.customer.name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (order.customer?.phone && order.customer.phone.includes(searchQuery)) ||
-      order.serviceType.toLowerCase().includes(searchQuery.toLowerCase());
-
-    const matchStatus =
-      statusFilter === "all"
-        ? true
-        : statusFilter === "late_sla"
-        ? isSlaLate(order)
-        : statusFilter === "overdue"
-        ? isOrderOverdue(order)
-        : statusFilter === "process"
-        ? ["process", "pending", "washing", "drying_ironing"].includes(order.status)
-        : order.status === statusFilter;
-
-    const matchPayment = paymentFilter === "all" || (paymentFilter === "review" ? !!order.paymentNeedsReview : order.paymentStatus === paymentFilter);
-    const matchDate = filterByDatePreset(order.createdAt, datePreset);
-    const matchTenant = tenantFilter === "all" || order.tenantId === tenantFilter;
-
-    return matchSearch && matchStatus && matchPayment && matchDate && matchTenant;
-  });
-
-  // Table column definitions (max 2 kata per header)
-  const columns: ColumnDef<Order>[] = [
+  // Table column definitions
+  const columns = useMemo<DataTableColumn<Order>[]>(() => [
     {
       id: "invoice",
       header: "No. Nota",
+      pin: "left",
+      enableHiding: false,
+      accessorFn: (order) => order.invoiceNo,
+      exportValue: (order) => order.invoiceNo,
       cell: (order) => {
         const late = isSlaLate(order);
         return (
@@ -231,11 +195,33 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         );
       },
     },
+    {
+      id: "createdAt",
+      header: "Tanggal",
+      hiddenByDefault: true,
+      accessorFn: (order) => businessDateKey(order.createdAt),
+      filter: { kind: "date" },
+      cell: (order) => (
+        <span className="font-mono text-xs text-zinc-600 whitespace-nowrap">
+          {businessDateKey(order.createdAt)}
+        </span>
+      ),
+    },
     ...(isSuperAdmin
       ? [
           {
             id: "outlet",
             header: "Cabang",
+            accessorFn: (order: Order) =>
+              tenants.find((t) => t.id === order.tenantId)?.outletName || order.tenantId || "Outlet",
+            filter:
+              tenants.length > 0
+                ? {
+                    kind: "choices" as const,
+                    options: tenants.map((t) => ({ value: t.id, label: t.outletName })),
+                  }
+                : undefined,
+            filterValues: (order: Order) => [order.tenantId],
             cell: (order: Order) => {
               const outlet = tenants.find((t) => t.id === order.tenantId);
               return (
@@ -253,6 +239,8 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
     {
       id: "customer",
       header: "Pelanggan",
+      accessorFn: (order) => order.customer?.name || "Pelanggan Umum",
+      exportValue: (order) => `${order.customer?.name || "Pelanggan Umum"} (${order.customer?.phone || "-"})`,
       cell: (order) => (
         <div>
           <div className="font-semibold text-zinc-900 text-xs whitespace-nowrap">
@@ -268,6 +256,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
     {
       id: "service",
       header: "Layanan",
+      accessorFn: (order) => order.serviceType,
       cell: (order) => (
         <div>
           <div className="text-zinc-800 text-xs font-medium truncate max-w-[200px]" title={order.serviceType}>
@@ -284,8 +273,11 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
     {
       id: "total",
       header: "Total",
+      align: "right",
+      accessorFn: (order) => order.totalAmount,
+      filter: { kind: "number" },
       cell: (order) => (
-        <span className="font-bold text-zinc-900 text-xs whitespace-nowrap">
+        <span className="font-bold text-zinc-900 text-xs whitespace-nowrap tabular-nums">
           Rp {order.totalAmount.toLocaleString("id-ID")}
         </span>
       ),
@@ -294,6 +286,23 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
       id: "payment",
       header: "Pembayaran",
       className: "whitespace-nowrap min-w-[110px]",
+      accessorFn: (order) => orderPaymentLabel(order),
+      filter: {
+        kind: "choices",
+        options: [
+          { value: "unpaid", label: "Belum lunas" },
+          { value: "paid", label: "Lunas" },
+          { value: "refunded", label: "Refund" },
+          ...(currentUserRole === "tenant_owner"
+            ? [{ value: "review", label: "Perlu rekonsiliasi" }]
+            : []),
+        ],
+      },
+      filterValues: (order) => {
+        const vals: string[] = [order.paymentStatus];
+        if (order.paymentNeedsReview) vals.push("review");
+        return vals;
+      },
       cell: (order) => {
         const canPay = !isSuperAdmin && canReceiveOrderPayment(order);
         const canReview = currentUserRole === "tenant_owner" && (order.paymentStatus !== "unpaid" || order.paymentNeedsReview);
@@ -316,6 +325,28 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
       id: "status",
       header: "Status",
       className: "whitespace-nowrap min-w-[125px]",
+      accessorFn: (order) => order.status,
+      filter: {
+        kind: "choices",
+        options: [
+          { value: "process", label: "Diproses" },
+          { value: "ready", label: "Siap diambil" },
+          { value: "completed", label: "Selesai" },
+          { value: "cancelled", label: "Dibatalkan" },
+          { value: "late_sla", label: "Telat SLA" },
+          { value: "overdue", label: "Menginap (> 3 hari)" },
+        ],
+      },
+      filterValues: (order) => {
+        const vals: string[] = [
+          ["process", "pending", "washing", "drying_ironing"].includes(order.status)
+            ? "process"
+            : order.status,
+        ];
+        if (isSlaLate(order)) vals.push("late_sla");
+        if (isOrderOverdue(order)) vals.push("overdue");
+        return vals;
+      },
       cell: (order) => {
         if (isSuperAdmin) {
           const statusLabels: Record<string, string> = {
@@ -392,6 +423,11 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
       id: "actions",
       header: "Aksi",
       align: "right",
+      pin: "right",
+      enableHiding: false,
+      enableSorting: false,
+      excludeFromExport: true,
+      accessorFn: (order) => order.id,
       cell: (order) => (
         <div className="flex items-center justify-end gap-1.5">
           <button type="button" onClick={() => onOpenReceiptModal(order)} title="Lihat / Cetak Nota" aria-label={`Lihat / Cetak Nota ${order.invoiceNo}`} className="p-1.5 rounded-lg text-zinc-600 hover:text-blue-700 hover:bg-blue-50 border border-zinc-200 transition"><Printer className="w-3.5 h-3.5" /></button>
@@ -480,9 +516,9 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         </div>
       ),
     },
-  ];
+  ], [isSuperAdmin, tenants, currentUserRole, sendingWaId, isWaConnected, onSendDirectWa, getWaLink, onOpenWaLogsModal, onUpdateStatus, onOpenReceiptModal, onOpenEditOrderModal, onCancelOrder, onDeleteOrder, onReplaceOrder]);
 
-  // Metrik Ringkasan Khusus Super Admin
+  // Metrik Ringkasan
   const totalOrdersCount = orders.length;
   const inProgressCount = orders.filter(
     (o) =>
@@ -493,299 +529,158 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   ).length;
   const readyCount = orders.filter((o) => o.status === "ready").length;
   const completedCount = orders.filter((o) => o.status === "completed").length;
+  const lateSlaCount = orders.filter(isSlaLate).length;
+  const unpaidCount = orders.filter((o) => o.paymentStatus === "unpaid" && o.status !== "cancelled").length;
 
   return (
-    <div className="space-y-4">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        {isSuperAdmin ? (
-          <div>
-            <h2 className="text-lg font-bold text-zinc-900 tracking-tight">Data Pesanan</h2>
-            <p className="text-xs text-zinc-500 mt-0.5">Rekapitulasi pesanan seluruh cabang.</p>
-          </div>
-        ) : (
-          <div>
-            <h2 className="text-lg font-bold text-zinc-900 tracking-tight">Pesanan</h2>
-            <p className="text-xs text-zinc-500">Daftar pesanan aktif dan riwayat kasir.</p>
-          </div>
-        )}
+    <div className="space-y-3.5">
+      <PageToolbar
+        title={isSuperAdmin ? "Data Pesanan" : "Pesanan"}
+        badge={
+          <span className="hidden sm:inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-700 tabular-nums">
+            {totalOrdersCount} nota
+          </span>
+        }
+        actions={
+          !isSuperAdmin ? (
+            <>
+              <button
+                type="button"
+                aria-pressed={showAnalytics}
+                onClick={() => setShowAnalytics((prev) => !prev)}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer ${
+                  showAnalytics
+                    ? "border-blue-200 bg-blue-50 text-blue-900"
+                    : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Analitik</span>
+              </button>
+              <button
+                id="tour-new-order-btn"
+                type="button"
+                onClick={onOpenOrderModal}
+                className="min-h-9 bg-blue-700 hover:bg-blue-800 text-white font-semibold px-3 rounded-lg text-xs inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Order Baru</span>
+              </button>
+            </>
+          ) : undefined
+        }
+      />
 
-        {!isSuperAdmin && (
-          <button
-            id="tour-new-order-btn"
-            onClick={onOpenOrderModal}
-            className="bg-gradient-to-r from-blue-900 to-blue-700 hover:from-blue-800 hover:to-blue-600 text-white font-medium px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 self-start shadow-sm transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> Order Baru
-          </button>
-        )}
-      </div>
+      <CompactMetricStrip
+        items={
+          isSuperAdmin
+            ? [
+                { id: "total", label: "Total Pesanan", value: `${totalOrdersCount}`, tone: "blue" },
+                { id: "process", label: "Dalam Proses", value: `${inProgressCount}`, tone: "amber" },
+                { id: "ready", label: "Siap Diambil", value: `${readyCount}`, tone: "indigo" },
+                { id: "completed", label: "Pesanan Selesai", value: `${completedCount}`, tone: "emerald" },
+              ]
+            : [
+                { id: "process", label: "Diproses", value: `${inProgressCount}`, tone: "amber" },
+                { id: "ready", label: "Siap Diambil", value: `${readyCount}`, tone: "emerald" },
+                { id: "late", label: "Telat SLA", value: `${lateSlaCount}`, tone: lateSlaCount > 0 ? "rose" : "neutral" },
+                { id: "unpaid", label: "Belum Lunas", value: `${unpaidCount}`, tone: unpaidCount > 0 ? "blue" : "neutral" },
+              ]
+        }
+      />
 
-      {/* 4 Metric Cards Ringkasan Jaringan untuk Super Admin */}
-      {isSuperAdmin && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-          {/* Total Pesanan - Highlighted Blue Card */}
-          <div className="bg-blue-50/70 border border-blue-200 p-4 sm:p-5 rounded-2xl shadow-xs relative overflow-hidden group hover:border-blue-300 transition">
-            <div className="flex items-center justify-between text-xs text-blue-800 font-bold">
-              <span>Total Pesanan</span>
-              <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
-                <ShoppingBag className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-zinc-900 mt-2.5 tracking-tight">
-              {totalOrdersCount} <span className="text-xs font-semibold text-blue-700">Order</span>
-            </div>
-            <p className="text-[11px] text-blue-700 font-medium mt-1 truncate">Seluruh pesanan jaringan</p>
-          </div>
-
-          {/* Dalam Proses - Sunset Amber */}
-          <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/90 via-orange-50/40 to-white p-4 sm:p-5 shadow-sm relative overflow-hidden group hover:border-amber-300 transition">
-            <div className="flex items-center justify-between text-xs text-amber-800 font-semibold">
-              <span>Dalam Proses</span>
-              <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
-                <Clock className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-amber-950 mt-2.5 tracking-tight">
-              {inProgressCount} <span className="text-xs font-semibold text-amber-700">Order</span>
-            </div>
-            <p className="text-[11px] text-amber-700/90 font-medium mt-1 truncate">Sedang diproses laundry</p>
-          </div>
-
-          {/* Siap Diambil - Teal */}
-          <div className="rounded-2xl border border-teal-200/90 bg-gradient-to-br from-teal-50/90 via-cyan-50/40 to-white p-4 sm:p-5 shadow-sm relative overflow-hidden group hover:border-teal-300 transition">
-            <div className="flex items-center justify-between text-xs text-teal-800 font-semibold">
-              <span>Siap Diambil</span>
-              <div className="w-8 h-8 rounded-xl bg-teal-500 text-white flex items-center justify-center shadow-xs">
-                <CheckCircle className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-teal-950 mt-2.5 tracking-tight">
-              {readyCount} <span className="text-xs font-semibold text-teal-700">Order</span>
-            </div>
-            <p className="text-[11px] text-teal-700/90 font-medium mt-1 truncate">Menunggu penyerahan</p>
-          </div>
-
-          {/* Pesanan Selesai - Mint Emerald */}
-          <div className="rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/90 via-teal-50/40 to-white p-4 sm:p-5 shadow-sm relative overflow-hidden group hover:border-emerald-300 transition">
-            <div className="flex items-center justify-between text-xs text-emerald-800 font-semibold">
-              <span>Pesanan Selesai</span>
-              <div className="w-8 h-8 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-xs">
-                <CheckCircle2 className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-emerald-950 mt-2.5 tracking-tight">
-              {completedCount} <span className="text-xs font-semibold text-emerald-700">Order</span>
-            </div>
-            <p className="text-[11px] text-emerald-700/90 font-medium mt-1 truncate">Tuntas & terverifikasi</p>
-          </div>
-        </div>
-      )}
-
-      {/* Visual Analytics Queue Status & Volume for Cashier */}
-      {!isSuperAdmin && (
-        <div className="bg-white rounded-2xl border border-zinc-200/90 p-4 sm:p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
-                <BarChart3 className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="font-bold text-zinc-900 text-xs sm:text-sm">
-                  Distribusi Antrian & Volume Layanan Kasir
-                </h3>
-                <p className="text-[11px] text-zinc-400">
-                  Pantauan visual progress cucian toko dan statistik order 7 hari terakhir
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowAnalytics(!showAnalytics)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition cursor-pointer"
-            >
-              <span>{showAnalytics ? "Ringkas" : "Lihat Chart"}</span>
-              {showAnalytics ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-
-          {/* Quick Stat Progress Bar (Always visible) */}
+      {/* Toggleable Analytics Charts for Cashier / Owner */}
+      {!isSuperAdmin && showAnalytics && (
+        <div className="bg-white rounded-xl border border-zinc-200/90 p-3.5 sm:p-4 shadow-2xs space-y-3">
           <StatProgressBar
             title="Alur Antrian Cucian Aktif"
             items={cashierStatusData.length > 0 ? cashierStatusData : [{ label: "Kosong", value: 1, color: "#94a3b8" }]}
           />
-
-          {/* Expandable Charts */}
-          {showAnalytics && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-zinc-100">
-              <DonutChart
-                title="Sebaran Status Cucian"
-                subtitle="Komposisi cucian di meja kerja"
-                data={cashierStatusData.length > 0 ? cashierStatusData : [{ label: "Belum Ada Pesanan", value: 1, color: "#94a3b8" }]}
-                centerTitle={`${orders.length}`}
-                centerSubtitle="Total Nota"
-                size={140}
-              />
-              <BarChart
-                title={`Penerimaan Nota (${chartPeriod === "7d" ? "7 Hari" : chartPeriod === "30d" ? "30 Hari" : "Bulan Ini"})`}
-                subtitle={`Aktivitas nota masuk (${cashierVolume.totalOrders} total transaksi)`}
-                data={cashierVolume.chartData}
-                height={170}
-                barColor="#2563eb"
-                valueUnit=" Nota"
-                actionSlot={
-                  <div className="flex items-center gap-1 bg-zinc-100 p-0.5 rounded-lg text-[10px] font-semibold">
-                    <button
-                      type="button"
-                      onClick={() => setChartPeriod("7d")}
-                      className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
-                        chartPeriod === "7d"
-                          ? "bg-white text-zinc-900 shadow-2xs font-bold"
-                          : "text-zinc-600 hover:text-zinc-900"
-                      }`}
-                    >
-                      7 Hari
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setChartPeriod("30d")}
-                      className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
-                        chartPeriod === "30d"
-                          ? "bg-white text-zinc-900 shadow-2xs font-bold"
-                          : "text-zinc-600 hover:text-zinc-900"
-                      }`}
-                    >
-                      30 Hari
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setChartPeriod("this_month")}
-                      className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
-                        chartPeriod === "this_month"
-                          ? "bg-white text-zinc-900 shadow-2xs font-bold"
-                          : "text-zinc-600 hover:text-zinc-900"
-                      }`}
-                    >
-                      Bulan Ini
-                    </button>
-                  </div>
-                }
-              />
-            </div>
-          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-zinc-100">
+            <DonutChart
+              title="Sebaran Status Cucian"
+              subtitle="Komposisi cucian di meja kerja"
+              data={cashierStatusData.length > 0 ? cashierStatusData : [{ label: "Belum Ada Pesanan", value: 1, color: "#94a3b8" }]}
+              centerTitle={`${orders.length}`}
+              centerSubtitle="Total Nota"
+              size={140}
+            />
+            <BarChart
+              title={`Penerimaan Nota (${chartPeriod === "7d" ? "7 Hari" : chartPeriod === "30d" ? "30 Hari" : "Bulan Ini"})`}
+              subtitle={`Aktivitas nota masuk (${cashierVolume.totalOrders} total transaksi)`}
+              data={cashierVolume.chartData}
+              height={170}
+              barColor="#2563eb"
+              valueUnit=" Nota"
+              actionSlot={
+                <div className="flex items-center gap-1 bg-zinc-100 p-0.5 rounded-lg text-[10px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setChartPeriod("7d")}
+                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                      chartPeriod === "7d"
+                        ? "bg-white text-zinc-900 shadow-2xs font-bold"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    7 Hari
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartPeriod("30d")}
+                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                      chartPeriod === "30d"
+                        ? "bg-white text-zinc-900 shadow-2xs font-bold"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    30 Hari
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartPeriod("this_month")}
+                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                      chartPeriod === "this_month"
+                        ? "bg-white text-zinc-900 shadow-2xs font-bold"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    Bulan Ini
+                  </button>
+                </div>
+              }
+            />
+          </div>
         </div>
       )}
 
-      {/* Reusable Data Table */}
-      <ShadcnDataTable
-        data={filteredOrders}
+      {/* TanStack DataTable */}
+      <DataTable
+        tableId="orders"
+        label="Daftar Pesanan"
+        data={orders}
         columns={columns}
         keyExtractor={(item) => item.id}
-        searchPlaceholder="Cari pesanan..."
+        searchPlaceholder="Cari pesanan (no. nota, pelanggan, telepon, layanan)..."
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        paginationResetKey={JSON.stringify({
-          datePreset,
-          statusFilter,
-          paymentFilter,
-          tenantFilter,
-        })}
-        customFilters={
-          <FilterPanel
-            title="Filter pesanan"
-            activeCount={
-              [
-                datePreset !== "all",
-                statusFilter !== "all",
-                paymentFilter !== "all",
-                isSuperAdmin && tenants.length > 0 && tenantFilter !== "all",
-              ].filter(Boolean).length
-            }
-            onReset={() => {
-              setDatePreset("all");
-              setStatusFilter("all");
-              setPaymentFilter("all");
-              setTenantFilter("all");
-            }}
-          >
-            <FilterChoiceGroup
-              legend="Periode"
-              type="radio"
-              options={[
-                { value: "all", label: "Semua waktu" },
-                { value: "today", label: "Hari ini" },
-                { value: "this_week", label: "Minggu ini" },
-                { value: "this_month", label: "Bulan ini" },
-                { value: "this_year", label: "Tahun ini" },
-              ]}
-              selected={[datePreset]}
-              onChange={(val) => setDatePreset(val as DateFilterPreset)}
-              columns="grid-cols-2 sm:grid-cols-3"
-            />
-
-            <div className="grid gap-4 border-t border-zinc-200 pt-4 sm:grid-cols-2">
-              <FilterChoiceGroup
-                legend="Status pesanan"
-                type="radio"
-                options={[
-                  { value: "all", label: "Semua status" },
-                  { value: "late_sla", label: "Telat SLA" },
-                  { value: "overdue", label: "Menginap (> 3 hari)" },
-                  { value: "process", label: "Diproses" },
-                  { value: "ready", label: "Siap diambil" },
-                  { value: "completed", label: "Selesai" },
-                  { value: "cancelled", label: "Dibatalkan" },
-                ]}
-                selected={[statusFilter]}
-                onChange={(val) => setStatusFilter(val)}
-              />
-
-              <FilterChoiceGroup
-                legend="Status pembayaran"
-                type="radio"
-                options={[
-                  { value: "all", label: "Semua pembayaran" },
-                  { value: "unpaid", label: "Belum lunas" },
-                  { value: "paid", label: "Lunas" },
-                  { value: "refunded", label: "Refund" },
-                  ...(currentUserRole === "tenant_owner"
-                    ? [{ value: "review", label: "Perlu rekonsiliasi" }]
-                    : []),
-                ]}
-                selected={[paymentFilter]}
-                onChange={(val) => setPaymentFilter(val)}
-              />
-            </div>
-
-            {isSuperAdmin && tenants.length > 0 && (
-              <div className="border-t border-zinc-200 pt-4">
-                <FilterChoiceGroup
-                  legend="Cabang"
-                  type="radio"
-                  options={[
-                    { value: "all", label: "Semua cabang" },
-                    ...tenants.map((t) => ({ value: t.id, label: t.outletName })),
-                  ]}
-                  selected={[tenantFilter]}
-                  onChange={(val) => setTenantFilter(val)}
-                  columns="grid-cols-1 sm:grid-cols-2"
-                />
-              </div>
-            )}
-          </FilterPanel>
+        searchText={(order) =>
+          `${order.invoiceNo} ${order.customer?.name || ""} ${order.customer?.phone || ""} ${order.serviceType}`
         }
+        exportFilename="pesanan-cleanique.csv"
         emptyMessage="Tidak ada pesanan yang sesuai."
         emptyContent={
-          <EmptyStateWalkthrough
-            title="Belum Ada Pesanan Laundry Aktif"
-            description="Pelanggan baru datang? Catat cucian kiloan atau satuan dengan cepat, pilih layanan, dan langsung cetak nota struk thermal."
-            tips={[
-              "Bisa langsung timbang kiloan atau input item satuan (bedcover, sepatu).",
-              "Nota otomatis terkirim ke WhatsApp pelanggan jika nomor WA diisi.",
-              "Pastikan kasir sudah melakukan Buka Shift di pojok kanan atas.",
-            ]}
-          />
+          orders.length === 0 ? (
+            <EmptyStateWalkthrough
+              title="Belum Ada Pesanan Laundry Aktif"
+              description="Pelanggan baru datang? Catat cucian kiloan atau satuan dengan cepat, pilih layanan, dan langsung cetak nota struk thermal."
+              tips={[
+                "Bisa langsung timbang kiloan atau input item satuan (bedcover, sepatu).",
+                "Nota otomatis terkirim ke WhatsApp pelanggan jika nomor WA diisi.",
+                "Pastikan kasir sudah melakukan Buka Shift di pojok kanan atas.",
+              ]}
+            />
+          ) : undefined
         }
         initialPageSize={10}
       />

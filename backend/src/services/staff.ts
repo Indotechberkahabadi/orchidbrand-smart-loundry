@@ -1,8 +1,8 @@
 import { assertActiveQuota } from "./accountLifecycle";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
-import { plans, tenants, users } from "../db/schema";
+import { tenants, users } from "../db/schema";
 import { newId } from "../utils/id";
 import { isPremiumComingSoon } from "../config";
 
@@ -11,6 +11,12 @@ export const staffInput = z.object({
   email: z.string().trim().email().max(254).transform(v => v.toLowerCase()),
   password: z.string().min(10).max(128),
 });
+
+export async function isBranchOwnedByUser(branchId: string | null | undefined, actorUserId: string): Promise<boolean> {
+  if (!branchId) return false;
+  const [branch] = await db.select({ userId: tenants.userId }).from(tenants).where(eq(tenants.id, branchId));
+  return branch?.userId === actorUserId;
+}
 
 export async function createBranchStaff(tenantId: string, actorId: string, isAdmin: boolean, input: z.infer<typeof staffInput>) {
   if (!isAdmin && isPremiumComingSoon()) throw new Error("Fitur manajemen staf Paket Premium masih Coming Soon");
@@ -21,9 +27,6 @@ export async function createBranchStaff(tenantId: string, actorId: string, isAdm
     const [owner] = await tx.select().from(users).where(eq(users.id, branch.userId)).for("update");
     if (!owner || (!isAdmin && owner.tier !== "premium")) throw new Error("Paket Premium diperlukan");
     await assertActiveQuota(tx, branch.userId, "staff");
-    const [plan] = await tx.select().from(plans).where(eq(plans.code, "premium"));
-    const branches = await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.userId, branch.userId));
-    const staff = await tx.select({ id: users.id }).from(users).where(and(eq(users.role, "staff"), inArray(users.tenantId, branches.map(b => b.id))));
 
     const [created] = await tx.insert(users).values({
       id: newId("staff"), name: input.name, email: input.email, passwordHash,

@@ -1,10 +1,40 @@
 import { reserveAiRequest, buildCloudInput } from "./privacy";
-import { ChatOptions, AIResponse } from "./types";
+import { ChatOptions, AIResponse, OperationalContext } from "./types";
 import { getOperationalContext } from "./contextService";
 import { generateLocalFallbackReply } from "./localKnowledgeEngine";
 import { callGoogleGemini } from "./googleProvider";
 import { callAiveneWithFallback } from "./aiveneProvider";
 import { checkRoleAccessViolation, sanitizeResponseForRole } from "./rbacGuard";
+import { formatScopedCloudReply, replyToBasicArithmetic } from "./conversationScope";
+import { db } from "../../db";
+import { tenants } from "../../db/schema";
+import { eq } from "drizzle-orm";
+
+async function loadMinimalRbacContext(tenantId: string | null, userRole: string): Promise<OperationalContext> {
+  let outletName = userRole === "superadmin" ? "Pusat Platform Laundry Cleanique (Super Admin HQ)" : "Cleanique Laundry";
+  if (userRole !== "superadmin" && tenantId) {
+    try {
+      const [row] = await db
+        .select({ outletName: tenants.outletName })
+        .from(tenants)
+        .where(eq(tenants.id, tenantId))
+        .limit(1);
+      if (row?.outletName) outletName = row.outletName;
+    } catch {
+      // Non-fatal fallback for RBAC message template
+    }
+  }
+  return {
+    outletName,
+    todayStr: "",
+    ordersTodayCount: 0,
+    revenueToday: 0,
+    processCount: 0,
+    readyCount: 0,
+    completedCount: 0,
+    unpaidCount: 0,
+  };
+}
 
 export * from "./types";
 export { getOperationalContext } from "./contextService";
@@ -22,34 +52,37 @@ export async function askLaundryAssistant(options: ChatOptions): Promise<AIRespo
   const { message, tenantId, user, history = [] } = options;
 
   const userRole = user.role || "staff";
-  const context = await getOperationalContext(tenantId, userRole);
+
+  const arithmeticReply = replyToBasicArithmetic(message, userRole);
+  if (arithmeticReply) return { reply: arithmeticReply, model: "cleanique-local-arithmetic" };
 
   // =========================================================================
-  // STEP 0: STRICT DETERMINISTIC RBAC PRE-GUARD
-  // TOLAK LANGSUNG JIKA BUKAN DI RANAH ROLE APLIKASI PENGGUNA!
-  // Khususnya: Kasir dilarang menanyakan fitur/wewenang Admin, Owner, Settings, Finansial.
+  // STEP 0: STRICT DETERMINISTIC RBAC PRE-GUARD BEFORE HEAVY DB CONTEXT QUERIES
   // =========================================================================
-  const rbacViolation = checkRoleAccessViolation(message, userRole, context);
+  const minimalContext = await loadMinimalRbacContext(tenantId, userRole);
+  const rbacViolation = checkRoleAccessViolation(message, userRole, minimalContext);
   if (rbacViolation) {
     return {
-      reply: rbacViolation.reply,
+      reply: sanitizeResponseForRole(rbacViolation.reply, userRole),
       model: "cleanique-rbac-policy-guard",
       contextSummary: {
-        outletName: context.outletName,
-        ordersToday: context.ordersTodayCount,
-        revenueToday: context.revenueToday,
-        pendingOrders: context.processCount,
-        readyOrders: context.readyCount,
+        outletName: minimalContext.outletName,
+        ordersToday: 0,
+        revenueToday: 0,
+        pendingOrders: 0,
+        readyOrders: 0,
       },
     };
   }
+
+  const context = await getOperationalContext(tenantId, userRole);
 
   const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
   const aiveneApiKey = process.env.AIVENE_API_KEY?.trim();
 
   // Mode pengujian otomatis (unit & integration tests)
   if (process.env.NODE_ENV === "test") {
-    const localReply = generateLocalFallbackReply(message, context, userRole);
+    const localReply = sanitizeResponseForRole(generateLocalFallbackReply(message, context, userRole), userRole);
     return {
       reply: localReply,
       model: "test-local-engine",
@@ -65,7 +98,7 @@ export async function askLaundryAssistant(options: ChatOptions): Promise<AIRespo
 
   // Jika kedua API Key belum disetel, gunakan mesin pengetahuan lokal
   if (!geminiApiKey && !aiveneApiKey) {
-    const localReply = generateLocalFallbackReply(message, context, userRole);
+    const localReply = sanitizeResponseForRole(generateLocalFallbackReply(message, context, userRole), userRole);
     return {
       reply: localReply,
       model: "cleanique-dashboard-copilot (Local Knowledge Engine)",
@@ -99,7 +132,8 @@ export async function askLaundryAssistant(options: ChatOptions): Promise<AIRespo
         cloud.message,
         cloud.history
       );
-      const sanitizedReply = restoreLocalOutletLabel(sanitizeResponseForRole(text, userRole));
+      const reply = formatScopedCloudReply(text, userRole);
+      const sanitizedReply = restoreLocalOutletLabel(sanitizeResponseForRole(reply, userRole));
       return {
         reply: sanitizedReply,
         model: modelName,
@@ -126,7 +160,8 @@ export async function askLaundryAssistant(options: ChatOptions): Promise<AIRespo
         cloud.message,
         cloud.history
       );
-      const sanitizedReply = restoreLocalOutletLabel(sanitizeResponseForRole(text, userRole));
+      const reply = formatScopedCloudReply(text, userRole);
+      const sanitizedReply = restoreLocalOutletLabel(sanitizeResponseForRole(reply, userRole));
       return {
         reply: sanitizedReply,
         model: modelName,
@@ -146,7 +181,7 @@ export async function askLaundryAssistant(options: ChatOptions): Promise<AIRespo
 
   // 3. Fallback darurat hanya jika seluruh provider LLM gagal dihubungi
   console.error("[AI Assistant] Seluruh provider AI cloud gagal:", lastError?.message);
-  const localReply = generateLocalFallbackReply(message, context, userRole);
+  const localReply = sanitizeResponseForRole(generateLocalFallbackReply(message, context, userRole), userRole);
   return {
     reply: `${localReply}\n\n*(Catatan: Menggunakan mode pengetahuan lokal karena koneksi AI cloud sedang sibuk)*`,
     model: "cleanique-dashboard-copilot (Local Knowledge Engine)",

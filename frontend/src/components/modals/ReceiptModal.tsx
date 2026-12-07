@@ -10,6 +10,7 @@ import { useToast } from "../common/ToastContext";
 import { WAStatusData } from "../../hooks/useWhatsAppGateway";
 import { ModalWrapper } from "../common/ModalWrapper";
 import { useThermalPrinter } from "../../hooks/useThermalPrinter";
+import { formatOutletOpeningHours, parseOpeningHours } from "../../utils/openingHours";
 
 interface ReceiptModalProps {
   isOpen: boolean;
@@ -33,6 +34,7 @@ export const generateReceiptPdf = (
     ewalletName?: string | null;
     ewalletNumber?: string | null;
     ewalletAccountName?: string | null;
+    openingHours?: string | null;
   },
   paperWidth: "58mm" | "80mm",
   qrDataUrl?: string
@@ -65,7 +67,7 @@ export const generateReceiptPdf = (
   if (order.notes) calculatedHeight += 8;
   calculatedHeight += 22; // Totals & status
   if (qrDataUrl) calculatedHeight += is58 ? 28 : 34; // QR
-  calculatedHeight += 38; // Footer & terms
+  calculatedHeight += 42; // Footer, opening hours & terms
   calculatedHeight = Math.max(calculatedHeight, is58 ? 130 : 150);
 
   const doc = new jsPDF({
@@ -234,8 +236,17 @@ export const generateReceiptPdf = (
   doc.text("2. Barang tdk diambil > 30 hari di luar tg jwb.", centerX, y, { align: "center" });
   y += 3.2;
 
-  doc.text("Jam Buka: Senin-Jumat 08-16 | Sabtu 08-13", centerX, y, { align: "center" });
-  y += 3.2;
+  const hrs = parseOpeningHours(activeTenant.openingHours);
+  const openingLine1 = hrs.weekdays;
+  const openingLine2 = hrs.saturday;
+  doc.text(`Jam Buka: ${openingLine1}`, centerX, y, { align: "center" });
+  y += 2.8;
+  if (openingLine2) {
+    doc.text(openingLine2, centerX, y, { align: "center" });
+    y += 3.0;
+  } else {
+    y += 0.4;
+  }
 
   doc.setFont("courier", "bold");
   doc.text("*** TERIMA KASIH ***", centerX, y, { align: "center" });
@@ -410,8 +421,7 @@ TOTAL   : Rp ${order.totalAmount.toLocaleString("id-ID")}
 Status  : ${order.paymentStatus === "paid" && !order.paymentNeedsReview ? `LUNAS (${formatReceiptPaymentMethod(order.paymentMethod)})` : orderPaymentLabel(order).toUpperCase()}
 ${paymentInstructions}----------------------------------------
 ⏰ Jam Buka Outlet:
-• Senin - Jumat : 08.00 - 16.00
-• Sabtu : 08.00 - 13.00
+${formatOutletOpeningHours(activeTenant.openingHours)}
 ----------------------------------------
 Terima kasih telah mempercayakan pakaian Anda kepada Laundry Cleanique!`;
 
@@ -466,7 +476,7 @@ Terima kasih telah mempercayakan pakaian Anda kepada Laundry Cleanique!`;
             .join("\n")
         : `🧺 *Layanan:* ${order.serviceType}\n⚖️ *Jumlah:* ${order.weightOrQty} ${order.unit} @ Rp ${order.pricePerUnit.toLocaleString("id-ID")}`;
 
-    return `🧾 *NOTA DIGITAL - ${activeTenant.outletName.toUpperCase()}*\n\nHalo Kak ${order.customer?.name || "Pelanggan"}! 👋\nBerikut rincian nota pesanan cucian Anda:\n\n📄 *No. Nota:* ${order.invoiceNo}\n📅 *Tanggal:* ${formattedDate} ${formattedTime}\n${itemsSummary}\n💰 *Total Tagihan:* Rp ${order.totalAmount.toLocaleString("id-ID")}\n💳 *Status:* ${paymentNote}\n${paymentInstructions}\n⏰ *Jam Buka Outlet:*\n• Senin - Jumat : 08.00 - 16.00\n• Sabtu : 08.00 - 13.00\n\nTerima kasih telah mempercayakan pakaian Anda kepada kami! 🙏`;
+    return `🧾 *NOTA DIGITAL - ${activeTenant.outletName.toUpperCase()}*\n\nHalo Kak ${order.customer?.name || "Pelanggan"}! 👋\nBerikut rincian nota pesanan cucian Anda:\n\n📄 *No. Nota:* ${order.invoiceNo}\n📅 *Tanggal:* ${formattedDate} ${formattedTime}\n${itemsSummary}\n💰 *Total Tagihan:* Rp ${order.totalAmount.toLocaleString("id-ID")}\n💳 *Status:* ${paymentNote}\n${paymentInstructions}\n⏰ *Jam Buka Outlet:*\n${formatOutletOpeningHours(activeTenant.openingHours)}\n\nTerima kasih telah mempercayakan pakaian Anda kepada kami! 🙏`;
   };
 
   const handleSendViaBaileys = async () => {
@@ -788,8 +798,9 @@ Terima kasih telah mempercayakan pakaian Anda kepada Laundry Cleanique!`;
                 <p>2. Barang tidak diambil &gt; 30 hari di luar tanggung jawab kami.</p>
                 <div className="py-1 font-medium text-zinc-600">
                   <p className="font-bold text-zinc-700">⏰ Jam Buka Outlet:</p>
-                  <p>Senin - Jumat : 08.00 - 16.00</p>
-                  <p>Sabtu : 08.00 - 13.00</p>
+                  {parseOpeningHours(activeTenant.openingHours).lines.map((line, i) => (
+                    <p key={i}>{line}</p>
+                  ))}
                 </div>
                 <p className="font-bold text-zinc-700 pt-0.5">
                   *** TERIMA KASIH ATAS KUNJUNGAN ANDA ***

@@ -16,6 +16,14 @@ _Avoid_: tenant (dalam percakapan produk), gerai akun
 Pilihan akses platform dan kuota yang berlaku pada Owner serta seluruh Cabang miliknya.
 _Avoid_: plan, tier (dalam percakapan produk)
 
+**Kuota Staf**:
+Batas maksimum jumlah akun staf/kasir aktif yang dihitung secara agregat lintas seluruh Cabang milik satu Owner.
+_Avoid_: kuota staf per cabang (kecuali dibedakan eksplisit di masa depan)
+
+**Periode Langganan**:
+Satuan masa aktif 30 hari per bulan kalender langganan (tersedia pilihan 1, 3, 6, atau 12 periode), dihitung terpisah dari kolom historis konfigurasi durasi paket.
+_Avoid_: durasi acak
+
 **Langganan Owner**:
 Periode akses SaaS yang dibayar oleh Owner dan dibagikan ke seluruh Cabang yang dimilikinya, paling banyak lima Cabang pada Paket Premium.
 _Avoid_: langganan per cabang
@@ -31,8 +39,16 @@ Catatan layanan laundry untuk satu pesanan pelanggan, beserta jumlah dan nilai t
 _Avoid_: Invoice Langganan (untuk transaksi cucian)
 
 **Tarif Katalog**:
-Harga satuan layanan yang ditetapkan Owner untuk Cabang.
+Harga satuan, satuan ukur, minimal order, dan estimasi durasi layanan yang ditetapkan per Cabang pada tabel `services`. Aturan layanan antar Cabang dapat berbeda; peran staf wajib mengikuti Tarif Katalog dan minimal order, sedangkan Owner serta superadmin dapat melakukan penyesuaian/override.
 _Avoid_: harga manual (untuk harga standar layanan)
+
+**Uang Masuk Pesanan**:
+Penerimaan kas aktual yang tercatat di buku kas dari `Pembayaran Pesanan` pada tanggal pembayaran (WIB), dikurangi `Refund Pesanan`.
+_Avoid_: nilai omset akrual, nota belum bayar
+
+**Nilai Order Masuk**:
+Total nilai `Nota Pesanan` yang tidak dibatalkan pada tanggal pembuatan pesanan (termasuk yang masih menjadi `Piutang Pesanan`), terpisah dari arus kas masuk riil.
+_Avoid_: uang masuk, saldo kas
 
 **Saldo Laci Shift**:
 Uang tunai yang tercatat di laci kasir pada suatu Shift Kasir setelah penerimaan dan pengeluaran tunai.

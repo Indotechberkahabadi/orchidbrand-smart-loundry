@@ -16,18 +16,18 @@ import {
   CreditCard,
 } from "lucide-react";
 import { businessTimeInput, parseBusinessTimeInput } from "../../utils/businessDate";
-import { Order, Customer, PaymentStatus, OrderItem, LaundryService, Service } from "../../types";
+import { Order, Customer, PaymentStatus, OrderItem, Service } from "../../types";
 import { useToast } from "../common/ToastContext";
 import { authHeaders } from "../../utils/api";
 
 interface OrderFormTabProps {
   mode: "create" | "edit";
+  tenantId?: string;
   order?: Order | null;
   customers: Customer[];
   initialCustomerId?: string;
   replacesOrderId?: string;
   catalogPricing?: boolean;
-  tenantServices?: LaundryService[];
   onBack: () => void;
   onSubmitCreate: (orderData: {
     customerId?: string;
@@ -75,25 +75,14 @@ interface FormItem {
   notes?: string;
 }
 
-const DEFAULT_SERVICE_PRESETS = [
-  { label: "Cuci Komplit Reguler", unit: "kg", price: 8000, step: 0.5 },
-  { label: "Cuci Setrika Express", unit: "kg", price: 12000, step: 0.5 },
-  { label: "Setrika Saja", unit: "kg", price: 6000, step: 0.5 },
-  { label: "Bedcover King", unit: "pcs", price: 35000, step: 1 },
-  { label: "Bedcover Single", unit: "pcs", price: 25000, step: 1 },
-  { label: "Cuci Sepatu", unit: "pasang", price: 25000, step: 1 },
-  { label: "Cuci Karpet", unit: "meter", price: 15000, step: 1 },
-  { label: "Cuci Selimut", unit: "pcs", price: 20000, step: 1 },
-];
-
 export const OrderFormTab: React.FC<OrderFormTabProps> = ({
   mode,
+  tenantId,
   order,
   customers,
   initialCustomerId = "",
   replacesOrderId,
   catalogPricing = false,
-  tenantServices = [],
   onBack,
   onSubmitCreate,
   onSubmitEdit,
@@ -103,10 +92,14 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
   const [dbServices, setDbServices] = useState<Service[] | null>(null);
   const [estimatedHours, setEstimatedHours] = useState<number>(48);
   const [customEstimatedDate, setCustomEstimatedDate] = useState<string>("");
+  const targetCatalogTenantId = order?.tenantId || (tenantId && tenantId !== "all" ? tenantId : "");
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/services", { headers: authHeaders(), signal: controller.signal })
+    const serviceUrl = targetCatalogTenantId
+      ? `/api/services?tenantId=${encodeURIComponent(targetCatalogTenantId)}`
+      : "/api/services";
+    fetch(serviceUrl, { headers: authHeaders(), signal: controller.signal })
       .then(res => res.json())
       .then(json => {
         if (controller.signal.aborted) return;
@@ -122,6 +115,8 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
             return { ...item, serviceType: service.name, unit: service.unit, pricePerUnit: price,
               weightOrQty: quantity, subtotal: Math.round(quantity * price) };
           }));
+          setEstimatedHours(first.durationHours || 48);
+          setCustomEstimatedDate(businessTimeInput(new Date(Date.now() + (first.durationHours || 48) * 3600000)).slice(0, 16));
         }
         setDbServices(active);
       })
@@ -129,26 +124,16 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
         if (!controller.signal.aborted) setDbServices([]);
       });
     return () => controller.abort();
-  }, [mode, catalogPricing]);
+  }, [mode, catalogPricing, targetCatalogTenantId]);
 
-  const availableServices =
-    dbServices && dbServices.length > 0
-      ? dbServices.map((s) => ({
-          label: s.name,
-          unit: s.unit,
-          price: s.pricePerUnit,
-          step: s.unit === "kg" ? 0.5 : 1,
-          durationHours: s.durationHours || 48,
-        }))
-      : tenantServices && tenantServices.length > 0
-      ? tenantServices.map((s) => ({
-          label: s.name,
-          unit: s.unit,
-          price: s.price,
-          step: s.unit === "kg" ? 0.5 : 1,
-          durationHours: 48,
-        }))
-      : DEFAULT_SERVICE_PRESETS.map((s) => ({ ...s, durationHours: 48 }));
+  const availableServices = (dbServices || []).map((s) => ({
+    label: s.name,
+    unit: s.unit,
+    price: s.pricePerUnit,
+    minOrder: s.minOrder || 1,
+    step: s.unit === "kg" ? 0.5 : 1,
+    durationHours: s.durationHours || 48,
+  }));
 
   // Customer Mode & Selection
   const [customerMode, setCustomerMode] = useState<"existing" | "new">("existing");
@@ -184,17 +169,17 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
       (c.address && c.address.toLowerCase().includes(customerSearchQuery.toLowerCase()))
   );
 
-  const initialPreset = availableServices[0] || { ...DEFAULT_SERVICE_PRESETS[0], durationHours: 48 };
+  const initialPreset = availableServices[0];
 
   // Order Items
   const [items, setItems] = useState<FormItem[]>([
     {
       id: "item-1",
-      serviceType: initialPreset.label,
-      weightOrQty: 3,
-      unit: initialPreset.unit,
-      pricePerUnit: initialPreset.price,
-      subtotal: Math.round(3 * initialPreset.price),
+      serviceType: initialPreset?.label || "",
+      weightOrQty: initialPreset?.minOrder || 1,
+      unit: initialPreset?.unit || "kg",
+      pricePerUnit: initialPreset?.price || 0,
+      subtotal: initialPreset ? Math.round((initialPreset.minOrder || 1) * initialPreset.price) : 0,
       notes: "",
     },
   ]);
@@ -264,6 +249,9 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
     if (preset) {
       target.unit = preset.unit;
       target.pricePerUnit = preset.price;
+      if (target.weightOrQty < preset.minOrder) {
+        target.weightOrQty = preset.minOrder;
+      }
       if (preset.durationHours) {
         setEstimatedHours(preset.durationHours);
         const estDate = new Date(Date.now() + preset.durationHours * 3600000);
@@ -276,7 +264,10 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
 
   // Adjust item quantity (stepper or input)
   const handleQtyChange = (index: number, newQty: number) => {
-    const validQty = Math.max(0.1, Math.round(newQty * 10) / 10);
+    const item = items[index];
+    const preset = availableServices.find((p) => p.label === item.serviceType);
+    const minQty = catalogPricing && preset ? preset.minOrder : 0.1;
+    const validQty = Math.max(minQty, Math.round(newQty * 10) / 10);
     const updated = [...items];
     updated[index].weightOrQty = validQty;
     updated[index].subtotal = Math.round(validQty * updated[index].pricePerUnit);
@@ -309,14 +300,19 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
 
   // Add new item line
   const handleAddItem = () => {
-    const firstSrv = availableServices[0] || DEFAULT_SERVICE_PRESETS[0];
+    const firstSrv = availableServices[0];
+    if (!firstSrv) {
+      toast.warning("Katalog Kosong", "Tambahkan layanan aktif terlebih dahulu di Master Layanan.");
+      return;
+    }
+    const minQty = firstSrv.minOrder || 1;
     const newItem: FormItem = {
       id: `item-${Date.now()}-${items.length + 1}`,
       serviceType: firstSrv.label,
-      weightOrQty: 1,
+      weightOrQty: minQty,
       unit: firstSrv.unit,
       pricePerUnit: firstSrv.price,
-      subtotal: firstSrv.price,
+      subtotal: Math.round(minQty * firstSrv.price),
       notes: "",
     };
     setItems([...items, newItem]);
@@ -719,6 +715,12 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
                       <div className="md:col-span-4">
                         <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
                           Kuantitas ({item.unit})
+                          {(() => {
+                            const matched = availableServices.find((p) => p.label === item.serviceType);
+                            return matched && matched.minOrder > 1 ? (
+                              <span className="text-[10px] font-normal text-zinc-400 ml-1">(min {matched.minOrder})</span>
+                            ) : null;
+                          })()}
                         </label>
                         <div className="flex items-center border border-zinc-200 rounded-lg bg-white overflow-hidden">
                           <button
@@ -732,7 +734,7 @@ export const OrderFormTab: React.FC<OrderFormTabProps> = ({
                           <input
                             type="number"
                             step="0.1"
-                            min="0.1"
+                            min={catalogPricing ? (availableServices.find((p) => p.label === item.serviceType)?.minOrder || 0.1) : 0.1}
                             value={item.weightOrQty}
                             onChange={(e) =>
                               handleQtyChange(index, parseFloat(e.target.value) || 0)

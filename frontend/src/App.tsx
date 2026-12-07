@@ -36,6 +36,7 @@ import { SubscriptionPaywallModal } from "./components/modals/SubscriptionPaywal
 import { OpenShiftModal } from "./components/modals/OpenShiftModal";
 import { CloseShiftModal } from "./components/modals/CloseShiftModal";
 import { WhatsAppLogsModal } from "./components/modals/WhatsAppLogsModal";
+import { OrderStatusConfirmModal } from "./components/modals/OrderStatusConfirmModal";
 import { AIAssistantWidget } from "./components/ai/AIAssistantWidget";
 import { OnboardingTutorialModal } from "./components/common/OnboardingTutorialModal";
 import { SpotlightTourOverlay, TourStep } from "./components/common/SpotlightTourOverlay";
@@ -125,6 +126,7 @@ export default function App() {
   // Authentication & Tenant Session Composable
   const {
     currentUser,
+    authInitializing,
     currentUserRole,
     setCurrentUserRole,
     tenantId,
@@ -258,6 +260,11 @@ export default function App() {
   const [showOpenShiftModal, setShowOpenShiftModal] = useState(false);
   const [showCloseShiftModal, setShowCloseShiftModal] = useState(false);
   const [selectedOrderForWaLogs, setSelectedOrderForWaLogs] = useState<Order | null>(null);
+  const [pendingStatusChange, setPendingStatusChange] = useState<{
+    order: Order;
+    newStatus: string;
+  } | null>(null);
+  const [updatingOrderStatus, setUpdatingOrderStatus] = useState(false);
 
   // Laundry Data & Operations Composable
   const {
@@ -281,8 +288,6 @@ export default function App() {
     handleUpdateCustomer,
     handleDeleteCustomer,
     handleToggleUserStatus,
-    handleUpdateUserSubscription,
-    handleExtendUserSubscription,
     handleCreateTenant,
     handleUpdateTenant,
     handleDeleteTenant,
@@ -308,6 +313,16 @@ export default function App() {
     currentActiveTenant?.enableCashierShift !== false;
   const waGateway = useWhatsAppGateway(effectiveTenantId);
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+
+  const requestOrderStatusChange = (orderId: string, newStatus: string) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    if (!targetOrder) return;
+    const normalizedCurrent = ["pending", "washing", "drying_ironing"].includes(targetOrder.status)
+      ? "process"
+      : targetOrder.status;
+    if (normalizedCurrent === newStatus) return;
+    setPendingStatusChange({ order: targetOrder, newStatus });
+  };
 
   // Spotlight Interactive Tour State (Pattern 1, 2, 3: Spotlight, Popover Tour, Pulsing Beacon)
   const [isTourOpen, setIsTourOpen] = useState<boolean>(false);
@@ -589,6 +604,14 @@ export default function App() {
     );
   }
 
+  if (authInitializing) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-xs font-medium">
+        Memuat sesi...
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return <LoginPage onLoginSuccess={handleLoginSuccess} />;
   }
@@ -724,7 +747,7 @@ export default function App() {
                   onOpenUserModal={() => setShowUserModal(true)}
                   onOpenOrderModal={() => handleOpenCreateOrder()}
                   onOpenExpenseModal={() => handleOpenExpenseModal("expense")}
-                  onUpdateStatus={handleUpdateStatus}
+                  onUpdateStatus={requestOrderStatusChange}
                   getWaLink={getOrderWaLink}
                   setActiveTab={setActiveTab}
                   waData={waGateway.waData}
@@ -738,7 +761,7 @@ export default function App() {
                   tenants={tenants}
                   currentUserRole={currentUserRole}
                   onOpenOrderModal={() => handleOpenCreateOrder()}
-                  onUpdateStatus={handleUpdateStatus}
+                  onUpdateStatus={requestOrderStatusChange}
                   onUpdatePayment={handleUpdatePayment}
                   onRefreshOrders={fetchData}
                   onReplaceOrder={(order) => {
@@ -768,11 +791,11 @@ export default function App() {
               {activeTab === "create-order" && (
                 <OrderFormTab
                   mode="create"
+                  tenantId={tenantId}
                   customers={customers}
                   initialCustomerId={preselectedCustomerId}
                   replacesOrderId={replacementOrderId}
                   catalogPricing={currentUserRole === "staff"}
-                  tenantServices={(tenants.find((t) => t.id === tenantId) || tenants[0])?.services}
                   onBack={() => setActiveTab("orders")}
                   onSubmitCreate={handleCreateOrder}
                   onSubmitEdit={handleUpdateOrder}
@@ -782,13 +805,10 @@ export default function App() {
               {activeTab === "edit-order" && (
                 <OrderFormTab
                   mode="edit"
+                  tenantId={selectedOrderToEdit?.tenantId || tenantId}
                   order={selectedOrderToEdit}
                   catalogPricing={currentUserRole === "staff"}
                   customers={customers}
-                  tenantServices={
-                    (tenants.find((t) => t.id === (selectedOrderToEdit?.tenantId || tenantId)) ||
-                      tenants[0])?.services
-                  }
                   onBack={() => setActiveTab("orders")}
                   onSubmitCreate={handleCreateOrder}
                   onSubmitEdit={handleUpdateOrder}
@@ -847,9 +867,8 @@ export default function App() {
                   onOpenUserModal={() => setShowUserModal(true)}
                   onDeleteUser={handleDeleteUser}
                   onToggleStatus={handleToggleUserStatus}
-                  onUpdateSubscription={handleUpdateUserSubscription}
-                  onExtendSubscription={handleExtendUserSubscription}
                   onResetPassword={handleResetPassword}
+                  onRefreshData={fetchData}
                 />
               )}
 
@@ -1022,6 +1041,35 @@ export default function App() {
         orderId={selectedOrderForWaLogs?.id}
         invoiceNo={selectedOrderForWaLogs?.invoiceNo}
         tenantId={selectedOrderForWaLogs?.tenantId || effectiveTenantId}
+      />
+
+      {/* Order Status Change Confirmation Modal (with Auto-WA Indicator) */}
+      <OrderStatusConfirmModal
+        isOpen={!!pendingStatusChange}
+        order={pendingStatusChange?.order || null}
+        newStatus={pendingStatusChange?.newStatus || null}
+        currentUserRole={currentUserRole}
+        isWaConnected={waGateway.waData?.status === "connected"}
+        tenantWaMode={waGateway.waData?.waMode}
+        submitting={updatingOrderStatus}
+        onClose={() => {
+          if (!updatingOrderStatus) setPendingStatusChange(null);
+        }}
+        onConfirm={async ({ reason, sendWa }) => {
+          if (!pendingStatusChange) return;
+          setUpdatingOrderStatus(true);
+          try {
+            await handleUpdateStatus(
+              pendingStatusChange.order.id,
+              pendingStatusChange.newStatus,
+              reason,
+              sendWa
+            );
+            setPendingStatusChange(null);
+          } finally {
+            setUpdatingOrderStatus(false);
+          }
+        }}
       />
 
       {/* In-Web Dashboard AI Assistant (Gemini Flash) */}

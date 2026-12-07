@@ -46,104 +46,83 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
   const [users, setUsers] = useState<User[]>([]);
 
   const requestGeneration = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
-  // Fetch all initial data
+  // Fetch all operational dashboard data in parallel for authorized operational roles
   const fetchData = useCallback(async () => {
+    const role = currentUser?.role;
+    if (!role || role === "marketing") {
+      setLoading(false);
+      return;
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     const generation = ++requestGeneration.current;
+    const { signal } = controller;
+    const isStale = () => signal.aborted || generation !== requestGeneration.current;
+
+    const readJsonIfOk = async (url: string, apply: (json: any) => void) => {
+      try {
+        const res = await fetch(url, { headers: authHeaders(), signal });
+        if (isStale() || !res.ok) return;
+        const json = await res.json();
+        if (!isStale() && json.success) apply(json);
+      } catch (err: any) {
+        if (err?.name !== "AbortError") {
+          console.warn(`[useLaundryData] Failed fetching ${url}:`, err);
+        }
+      }
+    };
+
     try {
       setLoading(true);
+      const tasks: Promise<void>[] = [
+        readJsonIfOk(`${API_BASE}/orders?tenantId=${tenantId}`, (json) => setOrders(json.data)),
+        readJsonIfOk(`${API_BASE}/customers?tenantId=${tenantId}`, (json) => setCustomers(json.data)),
+      ];
 
-      // 1. Stats (Only for superadmin & tenant_owner)
-      if (currentUser?.role !== "staff") {
-        const statsRes = await fetch(`${API_BASE}/stats/cashflow?tenantId=${tenantId}`, {
-          headers: authHeaders(),
-        });
-        if (statsRes.ok) {
-          const json = await statsRes.json();
-          if (generation === requestGeneration.current && json.success) setStats(json.data);
-        }
+      if (role !== "staff") {
+        tasks.push(
+          readJsonIfOk(`${API_BASE}/stats/cashflow?tenantId=${tenantId}`, (json) => setStats(json.data)),
+          readJsonIfOk(`${API_BASE}/expenses?tenantId=${tenantId}`, (json) => setExpenses(json.data))
+        );
       }
 
-      // 2. Orders
-      const ordersRes = await fetch(`${API_BASE}/orders?tenantId=${tenantId}`, {
-        headers: authHeaders(),
-      });
-      if (ordersRes.ok) {
-        const json = await ordersRes.json();
-        if (generation === requestGeneration.current && json.success) setOrders(json.data);
-      }
-
-      // 3. Customers
-      const custRes = await fetch(`${API_BASE}/customers?tenantId=${tenantId}`, {
-        headers: authHeaders(),
-      });
-      if (custRes.ok) {
-        const json = await custRes.json();
-        if (generation === requestGeneration.current && json.success) setCustomers(json.data);
-      }
-
-      // 4. Expenses (Only for superadmin & tenant_owner)
-      if (currentUser?.role !== "staff") {
-        const expRes = await fetch(`${API_BASE}/expenses?tenantId=${tenantId}`, {
-          headers: authHeaders(),
-        });
-        if (expRes.ok) {
-          const json = await expRes.json();
-          if (generation === requestGeneration.current && json.success) setExpenses(json.data);
-        }
-      }
-
-      // 5. Tenants: Superadmin fetches all tenants; Non-superadmin fetches active tenant
-      if (currentUser?.role === "superadmin") {
-        const tenantsRes = await fetch(`${API_BASE}/tenants`, {
-          headers: authHeaders(),
-        });
-        if (tenantsRes.ok) {
-          const json = await tenantsRes.json();
-          if (generation === requestGeneration.current && json.success) setTenants(json.data);
-        }
+      if (role === "superadmin") {
+        tasks.push(
+          readJsonIfOk(`${API_BASE}/tenants`, (json) => setTenants(json.data)),
+          readJsonIfOk(`${API_BASE}/users`, (json) => setUsers(json.data))
+        );
       } else {
         const targetTenantId = tenantId && tenantId !== "all" ? tenantId : currentUser?.tenantId;
         if (targetTenantId) {
-          try {
-            const tenantRes = await fetch(`${API_BASE}/tenants/${targetTenantId}`, {
-              headers: authHeaders(),
-            });
-            if (tenantRes.ok) {
-              const json = await tenantRes.json();
-              if (generation === requestGeneration.current && json.success && json.data) {
-                setTenants([json.data]);
-              }
-            }
-          } catch (tErr) {
-            console.warn("Failed fetching active tenant:", tErr);
-          }
+          tasks.push(
+            readJsonIfOk(`${API_BASE}/tenants/${targetTenantId}`, (json) => {
+              if (json.data) setTenants([json.data]);
+            })
+          );
         }
       }
 
-      // 6. Users (Super Admin data only)
-      if (currentUser?.role === "superadmin") {
-        const usersRes = await fetch(`${API_BASE}/users`, {
-          headers: authHeaders(),
-        });
-        if (usersRes.ok) {
-          const json = await usersRes.json();
-          if (generation === requestGeneration.current && json.success) setUsers(json.data);
-        }
-      }
-    } catch (err) {
-      console.error("Fetch error:", err);
+      await Promise.all(tasks);
     } finally {
-      if (generation === requestGeneration.current) setLoading(false);
+      if (!isStale()) setLoading(false);
     }
-  }, [tenantId, currentUser?.role]);
+  }, [tenantId, currentUser?.id, currentUser?.role, currentUser?.tenantId]);
 
   useEffect(() => {
-    if (currentUser) {
+    if (!currentUser?.id || currentUser.role === "marketing") {
       setOrders([]); setCustomers([]); setExpenses([]); setTenants([]);
-      fetchData();
+      return;
     }
-  }, [fetchData, currentUser]);
+    setOrders([]); setCustomers([]); setExpenses([]); setTenants([]);
+    void fetchData();
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [fetchData, currentUser?.id, currentUser?.role]);
 
   // Do not retain privileged administrative data if the authenticated role changes
   // (for example after logout/login in the same browser tab).
@@ -170,15 +149,20 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
     return accepted && reason.length >= 3 ? reason : null;
   };
 
-  const handleUpdateStatus = async (orderId: string, newStatus: string, reason?: string) => {
+  const handleUpdateStatus = async (
+    orderId: string,
+    newStatus: string,
+    reason?: string,
+    sendWa = true
+  ): Promise<boolean> => {
     const targetOrder = orders.find((o) => o.id === orderId);
     if (newStatus === "completed" && targetOrder?.paymentStatus === "unpaid" && !reason) {
       if (currentUser?.role !== "tenant_owner") {
         toast.error("Nota Belum Lunas", "Catat pembayaran atau minta Owner menyetujui serah terima dengan piutang.");
-        return;
+        return false;
       }
       const approved = await askOwnerReason("Serahkan dengan piutang?", "Nota tetap Belum Lunas sampai pembayaran diterima.");
-      if (!approved) return;
+      if (!approved) return false;
       reason = approved;
     }
     const statusLabels: Record<string, string> = {
@@ -196,7 +180,7 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
       const res = await fetch(`${API_BASE}/orders/${orderId}/status`, {
         method: "PATCH",
         headers: authHeaders(),
-        body: JSON.stringify({ status: newStatus, reason }),
+        body: JSON.stringify({ status: newStatus, reason, sendWa }),
       });
       const data = await res.json();
       if (data.success) {
@@ -207,7 +191,7 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
             ? `Pesanan ${targetOrder.invoiceNo} kini di tahap: ${label}`
             : `Status berhasil diubah ke ${label}`
         );
-        if (data.waData && newStatus === "ready") {
+        if (sendWa && data.waData && newStatus === "ready") {
           if (data.waData.queued) {
             toast.info("WhatsApp dalam antrean", "Pengiriman diproses di latar belakang. Status tersedia pada log WhatsApp.");
           } else if (data.waData.autoSent) {
@@ -220,12 +204,15 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
             window.open(data.waData.waUrl, "_blank");
           }
         }
+        return true;
       } else {
         toast.error("Gagal Memperbarui Status", data.message || "Terjadi kesalahan pada server");
+        return false;
       }
     } catch (err: any) {
       console.error("Update status error:", err);
       toast.error("Kesalahan Jaringan", err.message || "Gagal menghubungi server");
+      return false;
     }
   };
 
@@ -391,6 +378,10 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
     amount: number;
     notes: string;
     expenseDate: string;
+    paymentMethod?: string | null;
+    shiftId?: string | null;
+    rentDurationMonths?: number | null;
+    rentStartDate?: string | null;
   }) => {
     try {
       const res = await fetch(`${API_BASE}/expenses`, {
@@ -601,58 +592,7 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
     }
   };
 
-  // Update User Subscription Date
-  const handleUpdateUserSubscription = async (userId: string, subscriptionUntil: string) => {
-    const targetUser = users.find((u) => u.id === userId);
-    try {
-      const res = await fetch(`${API_BASE}/users/${userId}/status`, {
-        method: "PATCH",
-        headers: authHeaders(),
-        body: JSON.stringify({ subscriptionUntil }),
-      });
-      if (res.ok) {
-        fetchData();
-        toast.success(
-          "Masa Langganan Diperbarui",
-          `Akun ${targetUser?.name || "Pengguna"} aktif hingga ${subscriptionUntil}.`
-        );
-      } else {
-        toast.error("Gagal Memperbarui Langganan", "Respons server gagal.");
-      }
-    } catch (err: any) {
-      console.error("Update subscription error:", err);
-      toast.error("Kesalahan Jaringan", err.message || "Gagal menghubungi server");
-    }
-  };
-
-  // Extend User Subscription (+X days or specific date)
-  const handleExtendUserSubscription = async (
-    userId: string,
-    payload: { days?: number; newDate?: string; activate: boolean }
-  ) => {
-    const targetUser = users.find((u) => u.id === userId);
-    try {
-      const res = await fetch(`${API_BASE}/users/${userId}/extend`, {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        fetchData();
-        toast.success(
-          "Masa Aktif Diperpanjang!",
-          data.message || `Akun ${targetUser?.name || "Pengguna"} berhasil diperpanjang.`
-        );
-      } else {
-        toast.error("Gagal Memperpanjang Masa Aktif", data.message || "Respons server gagal.");
-      }
-    } catch (err: any) {
-      console.error("Extend subscription error:", err);
-      toast.error("Kesalahan Jaringan", err.message || "Gagal menghubungi server");
-    }
-  };
-
+  // Tenant management handles subscription lifecycle directly via AdminExtendModal billing endpoints.
   // Create Tenant
   const handleCreateTenant = async (tenantData: {
     outletName: string;
@@ -901,13 +841,13 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
       if (data.success) {
         await fetchData();
         // Update local session if updating own profile
-        const stored = localStorage.getItem("cleanique_user");
+        const stored = localStorage.getItem("cleanique_auth_user");
         if (stored) {
           try {
             const userObj = JSON.parse(stored);
             if (userObj.id === id) {
               const updatedObj = { ...userObj, ...userData };
-              localStorage.setItem("cleanique_user", JSON.stringify(updatedObj));
+              localStorage.setItem("cleanique_auth_user", JSON.stringify(updatedObj));
               window.dispatchEvent(new Event("storage"));
             }
           } catch {}
@@ -967,8 +907,6 @@ export function useLaundryData({ tenantId, currentUser }: UseLaundryDataProps) {
     handleUpdateCustomer,
     handleDeleteCustomer,
     handleToggleUserStatus,
-    handleUpdateUserSubscription,
-    handleExtendUserSubscription,
     handleCreateTenant,
     handleUpdateTenant,
     handleDeleteTenant,

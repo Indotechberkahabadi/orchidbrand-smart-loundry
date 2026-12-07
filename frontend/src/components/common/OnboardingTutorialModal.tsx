@@ -1,5 +1,5 @@
 import React from "react";
-import { X, ArrowRight } from "lucide-react";
+import { X, ArrowRight, Check } from "lucide-react";
 import { Role } from "../../types";
 import { ModalWrapper } from "./ModalWrapper";
 
@@ -27,8 +27,8 @@ const getRoleConfig = (role: Role = "staff"): RoleTourConfig => {
       modalTitle: "Mulai Tour Tim Marketing IndoTech?",
       greetingText: (userName) => (
         <span>
-          Halo <strong className="text-slate-900">{userName}</strong>, selamat bergabung sebagai{" "}
-          <strong className="text-slate-900">Tim Marketing IndoTech</strong>! Ikuti tour singkat
+          Halo <strong className="text-zinc-900">{userName}</strong>, selamat bergabung sebagai{" "}
+          <strong className="text-zinc-900">Tim Marketing IndoTech</strong>! Ikuti tour singkat
           (±1 menit) untuk menguasai alur pemantauan pendaftaran dan komisi Anda.
         </span>
       ),
@@ -59,8 +59,8 @@ const getRoleConfig = (role: Role = "staff"): RoleTourConfig => {
       modalTitle: "Mulai Tour Manajemen Outlet?",
       greetingText: (userName, outletName) => (
         <span>
-          Halo <strong className="text-slate-900">{userName}</strong>, selamat bergabung di{" "}
-          <strong className="text-slate-900">{outletName}</strong>! Ikuti tour singkat (±1 menit) untuk
+          Halo <strong className="text-zinc-900">{userName}</strong>, selamat bergabung di{" "}
+          <strong className="text-zinc-900">{outletName}</strong>! Ikuti tour singkat (±1 menit) untuk
           menguasai alur operasional kasir dan keuangan outlet Anda.
         </span>
       ),
@@ -91,8 +91,8 @@ const getRoleConfig = (role: Role = "staff"): RoleTourConfig => {
       modalTitle: "Mulai Tour Pusat Kendali?",
       greetingText: (userName) => (
         <span>
-          Halo <strong className="text-slate-900">{userName}</strong>, selamat datang di{" "}
-          <strong className="text-slate-900">Pusat Kendali Cleanique</strong>! Ikuti tour singkat untuk
+          Halo <strong className="text-zinc-900">{userName}</strong>, selamat datang di{" "}
+          <strong className="text-zinc-900">Pusat Kendali Cleanique</strong>! Ikuti tour singkat untuk
           memahami navigasi master data dan manajemen multi-tenant.
         </span>
       ),
@@ -123,8 +123,8 @@ const getRoleConfig = (role: Role = "staff"): RoleTourConfig => {
     modalTitle: "Mulai Tour Meja Kasir?",
     greetingText: (userName, outletName) => (
       <span>
-        Halo <strong className="text-slate-900">{userName}</strong>, selamat bertugas di{" "}
-        <strong className="text-slate-900">{outletName}</strong>! Ikuti tour singkat (±1 menit) untuk
+        Halo <strong className="text-zinc-900">{userName}</strong>, selamat bertugas di{" "}
+        <strong className="text-zinc-900">{outletName}</strong>! Ikuti tour singkat (±1 menit) untuk
         menguasai alur kerja meja kasir dan operasional harian.
       </span>
     ),
@@ -176,23 +176,26 @@ export const OnboardingTutorialModal: React.FC<OnboardingTutorialModalProps> = (
 
   return (
     <ModalWrapper isOpen={isOpen} onClose={handleSkipTour} maxWidth="max-w-md">
-      <div className="bg-white rounded-3xl border border-slate-200/90 shadow-2xl overflow-hidden text-slate-900">
-        {/* Top Header Accent Banner */}
-        <div className="h-1.5 bg-gradient-to-r from-emerald-500 to-teal-600 w-full" />
-        <div className="p-5 sm:p-6 bg-white relative border-b border-slate-100 flex items-start justify-between">
+      <div
+        role="dialog"
+        aria-labelledby="onboarding-tour-title"
+        className="bg-white rounded-2xl border border-zinc-200 shadow-2xl overflow-hidden text-zinc-900"
+      >
+        <div className="p-5 sm:p-6 bg-white relative border-b border-zinc-100 flex items-start justify-between">
           <div className="space-y-1">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase tracking-wider">
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 uppercase tracking-wider">
               {roleConfig.badge}
             </span>
-            <h3 className="text-base sm:text-lg font-extrabold text-slate-900 leading-tight">
+            <h3 id="onboarding-tour-title" className="text-base sm:text-lg font-bold text-zinc-900 leading-tight">
               {roleConfig.modalTitle}
             </h3>
           </div>
           <button
             type="button"
             onClick={handleSkipTour}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer shrink-0 ml-2"
+            className="inline-flex size-9 items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 transition cursor-pointer shrink-0 ml-2"
             title="Lewati Tour"
+            aria-label="Tutup panduan"
           >
             <X className="w-4 h-4" />
           </button>
@@ -200,26 +203,24 @@ export const OnboardingTutorialModal: React.FC<OnboardingTutorialModalProps> = (
 
         {/* Modal Body */}
         <div className="p-5 sm:p-6 space-y-4">
-          <p className="text-xs text-slate-600 leading-relaxed">
+          <p className="text-sm text-zinc-600 leading-relaxed">
             {roleConfig.greetingText(userName, outletName)}
           </p>
 
           {/* Feature Highlights Grid */}
-          <div className="space-y-2 bg-slate-50/90 rounded-2xl p-3.5 border border-slate-200/80">
+          <div className="space-y-2.5 bg-zinc-50 rounded-xl p-4 border border-zinc-200/80">
             {roleConfig.highlights.map((item, idx) => (
-              <div key={idx} className="flex items-start gap-2.5 text-xs text-slate-700">
-                <span className="text-emerald-600 font-bold text-xs leading-none shrink-0 mt-0.5">
-                  ✓
-                </span>
-                <p className="leading-snug">
-                  <strong className="text-slate-900">{item.title}:</strong>{" "}
-                  <span className="text-slate-600">{item.desc}</span>
+              <div key={idx} className="flex items-start gap-2.5">
+                <Check aria-hidden="true" className="size-4 text-blue-600 shrink-0 mt-0.5" />
+                <p className="text-[13px] leading-snug text-zinc-700">
+                  <strong className="text-zinc-900">{item.title}:</strong>{" "}
+                  <span className="text-zinc-600">{item.desc}</span>
                 </p>
               </div>
             ))}
           </div>
 
-          <p className="text-[11px] text-slate-400 text-center">
+          <p className="text-xs text-zinc-500 text-center">
             Tour akan memandu langsung dengan penyorot (spotlight) di layar Anda.
           </p>
 
@@ -228,7 +229,7 @@ export const OnboardingTutorialModal: React.FC<OnboardingTutorialModalProps> = (
             <button
               type="button"
               onClick={handleStartTour}
-              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-emerald-700 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-md shadow-emerald-900/15 transition cursor-pointer"
+              className="w-full min-h-11 py-2.5 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
             >
               <span>Ya, Mulai Tour Aplikasi</span>
               <ArrowRight className="w-4 h-4" />
@@ -237,7 +238,7 @@ export const OnboardingTutorialModal: React.FC<OnboardingTutorialModalProps> = (
             <button
               type="button"
               onClick={handleSkipTour}
-              className="w-full py-2 px-4 rounded-xl text-slate-400 hover:text-slate-700 text-xs font-medium transition cursor-pointer"
+              className="w-full min-h-10 py-2 px-4 rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 text-xs font-semibold transition cursor-pointer"
             >
               Lewati, Saya Sudah Paham
             </button>

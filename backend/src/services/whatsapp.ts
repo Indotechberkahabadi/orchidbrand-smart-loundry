@@ -266,6 +266,9 @@ export async function initWhatsAppSession(
         session!.status = "disconnected";
         session!.reconnectAttempts = 0;
         clearSessionCredentials(sessionDir);
+        try {
+          await db.update(tenants).set({ waMode: "manual" }).where(eq(tenants.id, tenantId));
+        } catch {}
         session!.lastError = statusCode === DisconnectReason.badSession
           ? "Kredensial WhatsApp tidak valid; sesi dihapus, silakan scan QR ulang."
           : "Sesi WhatsApp telah keluar dari perangkat. Silakan scan QR ulang.";
@@ -322,12 +325,12 @@ export async function disconnectWhatsApp(tenantId: string) {
   const session = sessions.get(tenantId);
   clearReconnectTimer(session);
   clearConnectingTimer(session);
+  sessions.delete(tenantId);
+
   if (session && session.sock) {
     try { await session.sock.logout(); } catch {}
     try { session.sock.end(undefined); } catch {}
   }
-
-  sessions.delete(tenantId);
 
   const sessionDir = path.join(
     SESSIONS_BASE_DIR,
@@ -340,6 +343,9 @@ export async function disconnectWhatsApp(tenantId: string) {
   } catch (err) {
     console.error(`[WA] Error deleting session dir:`, err);
   }
+  try {
+    await db.update(tenants).set({ waMode: "manual" }).where(eq(tenants.id, tenantId));
+  } catch {}
 
   console.log(`🛑 [WA] Disconnected and cleared session for tenant: ${tenantId}`);
   return { success: true, message: "WhatsApp berhasil diputuskan dan sesi telah dibersihkan." };

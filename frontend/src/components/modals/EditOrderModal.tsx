@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { X, Edit3, Calculator, ShoppingBag } from "lucide-react";
-import { Order, Customer, OrderStatus, PaymentStatus } from "../../types";
+import { Order, Customer, OrderStatus, PaymentStatus, Service } from "../../types";
 import { useToast } from "../common/ToastContext";
+import { authHeaders } from "../../utils/api";
 import { ModalWrapper } from "../common/ModalWrapper";
 
 interface EditOrderModalProps {
@@ -46,6 +47,27 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [catalogServices, setCatalogServices] = useState<Service[]>([]);
+
+  useEffect(() => {
+    if (!isOpen || !order?.tenantId) return;
+    const controller = new AbortController();
+    fetch(`/api/services?tenantId=${encodeURIComponent(order.tenantId)}`, {
+      headers: authHeaders(),
+      signal: controller.signal,
+    })
+      .then((res) => res.json())
+      .then((json) => {
+        if (controller.signal.aborted) return;
+        const active: Service[] =
+          json.success && Array.isArray(json.data)
+            ? json.data.filter((s: Service) => s.status === "active")
+            : [];
+        setCatalogServices(active);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [isOpen, order?.tenantId]);
 
   useEffect(() => {
     if (order) {
@@ -79,18 +101,13 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({
 
   const handleServiceChange = (type: string) => {
     setServiceType(type);
-    let price = 8000;
-    let u = "kg";
-    if (type.includes("Express")) price = 12000;
-    if (type.includes("Bedcover")) {
-      price = 35000;
-      u = "pcs";
-    }
-    if (type.includes("Setrika")) price = 6000;
-    setPricePerUnit(price);
-    setUnit(u);
-    if (!isManualTotal) {
-      setTotalAmount(Math.round(weightOrQty * price));
+    const matched = catalogServices.find((s) => s.name === type);
+    if (matched) {
+      setPricePerUnit(matched.pricePerUnit);
+      setUnit(matched.unit);
+      if (!isManualTotal) {
+        setTotalAmount(Math.round(weightOrQty * matched.pricePerUnit));
+      }
     }
   };
 
@@ -188,14 +205,14 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({
               onChange={(e) => handleServiceChange(e.target.value)}
               className="w-full text-xs sm:text-sm border border-slate-200 rounded-xl px-3 py-2 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none font-medium"
             >
-              <option value="Cuci Komplit (Kg)">Cuci Komplit Reguler (Rp 8.000/kg)</option>
-              <option value="Cuci Kering + Setrika Express">
-                Cuci + Setrika Express (Rp 12.000/kg)
-              </option>
-              <option value="Setrika Saja (Kg)">Setrika Saja (Rp 6.000/kg)</option>
-              <option value="Bedcover King (Pcs)">Bedcover King (Rp 35.000/pcs)</option>
-              <option value="Cuci Sepatu">Cuci Sepatu (Rp 25.000/pasang)</option>
-              <option value="Cuci Karpet">Cuci Karpet (Rp 15.000/meter)</option>
+              {!catalogServices.some((s) => s.name === serviceType) && serviceType && (
+                <option value={serviceType}>{serviceType} (tarif pesanan)</option>
+              )}
+              {catalogServices.map((s) => (
+                <option key={s.id} value={s.name}>
+                  {s.name} (Rp {s.pricePerUnit.toLocaleString("id-ID")}/{s.unit})
+                </option>
+              ))}
             </select>
           </div>
 

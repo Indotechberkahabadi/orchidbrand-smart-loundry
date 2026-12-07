@@ -17,7 +17,6 @@ import {
 } from "lucide-react";
 import WhatsAppIcon from "../../common/WhatsAppIcon";
 import { Order, TabType, Tenant, User, CashierShift } from "../../../types";
-import { useConfirm } from "../../common/ConfirmContext";
 import { formatCurrency } from "../../../utils/formatUtils";
 
 interface StaffOverviewTabProps {
@@ -51,7 +50,6 @@ export const StaffOverviewTab: React.FC<StaffOverviewTabProps> = ({
   onSendDirectWa,
   isWaConnected = false,
 }) => {
-  const confirm = useConfirm();
   const [sendingWaId, setSendingWaId] = useState<string | null>(null);
 
   // Filter cucian berdasarkan tahapan pengerjaan operasional
@@ -73,23 +71,8 @@ export const StaffOverviewTab: React.FC<StaffOverviewTabProps> = ({
 
   const lateSlaOrders = orders.filter(isSlaLate);
 
-  const handleCompleteOrder = async (order: Order) => {
-    const confirmed = await confirm({
-      title: "Serahkan Cucian ke Pelanggan?",
-      description: (
-        <span>
-          Tandai nota <strong>{order.invoiceNo}</strong> milik{" "}
-          <strong>{order.customer?.name || "Pelanggan"}</strong> sebagai sudah diambil dan selesai?
-        </span>
-      ),
-      confirmText: "Ya, Sudah Diambil",
-      cancelText: "Batal",
-      variant: "info",
-    });
-
-    if (confirmed) {
-      onUpdateStatus(order.id, "completed");
-    }
+  const handleCompleteOrder = (order: Order) => {
+    onUpdateStatus(order.id, "completed");
   };
 
   const isShiftActive = Boolean(currentShift && currentShift.status === "open");

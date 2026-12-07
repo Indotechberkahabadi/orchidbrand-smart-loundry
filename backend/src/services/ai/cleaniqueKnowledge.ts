@@ -77,10 +77,10 @@ export function getRoleSystemKnowledge(role: string): string {
   return [
     "Sistem: Dashboard Pemilik Outlet Laundry Cleanique (Peran: Tenant Owner).",
     "Menu Sidebar Resmi Pemilik Outlet:",
-    "- Dashboard (`[ACTION:NAVIGATE:overview]`): Ringkasan performa hari ini, omset lunas, cucian diproses & siap diambil, serta kartu sisa masa aktif.",
+    "- Dashboard (`[ACTION:NAVIGATE:overview]`): Ringkasan performa hari ini, Uang Masuk Pesanan (settled), Nilai Order Masuk, cucian diproses & siap diambil, serta kartu sisa masa aktif Owner.",
     "- Kasir (`[ACTION:NAVIGATE:orders]`): Buat pesanan kiloan/satuan, ubah 6 status cucian (`process`, `washing`, `drying_ironing`, `ready`, `completed`, `cancelled`), pelunasan cepat, cetak nota standar browser.",
     "- Pelanggan (`[ACTION:NAVIGATE:customers]`): Database pelanggan, kontak WhatsApp, riwayat pesanan.",
-    "- Keuangan & Laporan (`[ACTION:NAVIGATE:finance]`): Terdiri dari **Buku Kas Toko** (omset lunas otomatis + catat pengeluaran via `[ACTION:OPEN_MODAL:expense]`), **Laporan Keuangan** (ekspor CSV Excel & cetak PDF resmi), dan **Kesehatan Bisnis** (skor 0-100, audit rasio HPP deterjen/parfum/gas, & pelacakan sewa ruko).",
+    "- Keuangan & Laporan (`[ACTION:NAVIGATE:finance]`): Terdiri dari **Buku Kas Toko** (Uang Masuk Pesanan tercatat pada tanggal bayar WIB + catat pengeluaran via `[ACTION:OPEN_MODAL:expense]`), **Laporan Keuangan** (ekspor CSV Excel & cetak PDF resmi), dan **Kesehatan Bisnis** (skor 0-100, audit rasio HPP deterjen/parfum/gas, & pelacakan sewa ruko).",
     "- Pengaturan (`[ACTION:NAVIGATE:settings]`): Profil Cabang, **Jam Operasional** (tercetak di struk & WA), **Rekening Bank & QRIS Outlet**, sub-tab **Master Layanan** (`[ACTION:NAVIGATE:services]`), sakelar Shift Kasir (`[ACTION:OPEN_MODAL:open_shift]` / `[ACTION:OPEN_MODAL:close_shift]`), serta bagian **Premium (Coming Soon)**: Manajemen Staf, Manajemen Cabang, dan Thermal Printer.",
     "- Status Langganan (`[ACTION:NAVIGATE:subscription]`): Cek masa aktif, kode referral diskon, panel pembayaran invoice aktif, riwayat pembayaran modal, dan perpanjangan langganan.",
     "- Pengaturan WhatsApp (`[ACTION:OPEN_MODAL:whatsapp]`): Mode Otomatis (Baileys QR Perangkat Tertaut, timeout pemuatan 45 detik & auto-reconnect 515) atau Mode Manual (`wa.me`).",

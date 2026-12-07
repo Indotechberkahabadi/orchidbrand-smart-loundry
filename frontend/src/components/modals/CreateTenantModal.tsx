@@ -3,6 +3,7 @@ import { X, Building2, CreditCard, Clock, Upload, Loader2, Image as ImageIcon } 
 import { useToast } from "../common/ToastContext";
 import { ModalWrapper } from "../common/ModalWrapper";
 import { uploadFile } from "../../utils/api";
+import { generateSecurePassword } from "../../utils/password";
 
 const BANK_OPTIONS = ["BCA", "Mandiri", "BRI", "BNI", "BSI", "CIMB Niaga", "Permata", "Danamon", "Mega", "BTN", "Lainnya"];
 
@@ -40,7 +41,7 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({
   const [city, setCity] = useState("");
   const [ownerName, setOwnerName] = useState("");
   const [ownerEmail, setOwnerEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState(() => generateSecurePassword(12));
   // Bank fields
   const [bankName, setBankName] = useState("");
   const [bankAccountNumber, setBankAccountNumber] = useState("");
@@ -83,7 +84,7 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({
 
   const resetForm = () => {
     setOutletName(""); setPhone(""); setAddress(""); setCity("");
-    setOwnerName(""); setOwnerEmail(""); setPassword("");
+    setOwnerName(""); setOwnerEmail(""); setPassword(generateSecurePassword(12));
     setBankName(""); setBankAccountNumber(""); setBankAccountName(""); setQrisInfo("");
     setEwalletName("DANA"); setEwalletNumber(""); setEwalletAccountName("");
     setHoursWeekdays("08:00 - 16:00"); setHoursSaturday("08:00 - 13:00"); setHoursSunday("Tutup");
@@ -91,8 +92,17 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!outletName.trim() || !ownerName.trim() || !ownerEmail.trim()) {
-      toast.warning("Form Belum Lengkap", "Nama outlet, nama pemilik, dan email wajib diisi!");
+    if (!outletName.trim() || !ownerName.trim() || !ownerEmail.trim() || !city.trim()) {
+      toast.warning("Form Belum Lengkap", "Nama outlet, kota, nama pemilik, dan email wajib diisi.");
+      return;
+    }
+    if (phone.trim().length < 6) {
+      toast.warning("Nomor Telepon Tidak Valid", "Nomor telepon outlet minimal 6 digit.");
+      return;
+    }
+    const cleanPassword = password.trim();
+    if (cleanPassword.length < 10 || cleanPassword.length > 128) {
+      toast.warning("Kata Sandi Tidak Valid", "Kata sandi pemilik minimal 10 karakter (maks. 128).");
       return;
     }
     try {
@@ -106,10 +116,10 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({
         outletName,
         phone,
         address,
-        city: city.trim() || undefined,
+        city: city.trim(),
         ownerName,
         ownerEmail,
-        password: password || "123456",
+        password: cleanPassword,
         bankName: bankName || undefined,
         bankAccountNumber: bankAccountNumber || undefined,
         bankAccountName: bankAccountName || undefined,
@@ -189,10 +199,11 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-800 mb-1">
-                  Kota / Kecamatan
+                  Kota / Kecamatan <span className="text-sky-600">*</span>
                 </label>
                 <input
                   type="text"
+                  required
                   placeholder="Bandung Selatan"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
@@ -247,12 +258,24 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-800 mb-1">
-                Kata Sandi
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-slate-800">
+                  Kata Sandi (min. 10 karakter) <span className="text-sky-600">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setPassword(generateSecurePassword(12))}
+                  className="text-[11px] font-medium text-sky-700 hover:text-sky-900 underline cursor-pointer"
+                >
+                  Buat Acak
+                </button>
+              </div>
               <input
                 type="password"
-                placeholder="Default: 123456"
+                required
+                minLength={10}
+                maxLength={128}
+                placeholder="Minimal 10 karakter"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className={inputClass}
@@ -275,7 +298,7 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({
                   onChange={(e) => setBankName(e.target.value)}
                   className={inputClass}
                 >
-                  <option value="">— Pilih Bank —</option>
+                  <option value="">Pilih Bank</option>
                   {BANK_OPTIONS.map((b) => (
                     <option key={b} value={b}>{b}</option>
                   ))}
