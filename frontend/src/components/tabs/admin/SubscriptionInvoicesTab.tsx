@@ -25,6 +25,7 @@ import { useToast } from "../../common/ToastContext";
 import { useConfirm } from "../../common/ConfirmContext";
 import { ModalWrapper } from "../../common/ModalWrapper";
 import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
+import { RowActionMenu, RowActionItem } from "../../common/RowActionMenu";
 
 const ACTIVATION_REASON_LABELS: Record<string, string> = {
   ownership_changed: "Kepemilikan cabang berubah",
@@ -472,7 +473,6 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
                       <div className="font-bold text-indigo-600 dark:text-indigo-400">
                         Rp {inv.finalAmount.toLocaleString("id-ID")}
                       </div>
-                      {gatewayEnabled && <button type="button" disabled={checkingGateway === inv.id} onClick={() => void checkGateway(inv)} className="block border rounded-lg px-2 py-1 my-1 text-xs font-normal disabled:opacity-50">Periksa gateway</button>}
                       {inv.discountAmount > 0 && (
                         <div className="text-[11px] text-emerald-600">
                           Diskon: -Rp {inv.discountAmount.toLocaleString("id-ID")}
@@ -538,106 +538,148 @@ export const SubscriptionInvoicesTab: React.FC<SubscriptionInvoicesTabProps> = (
                         </span>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 text-right space-y-1.5">
-                      {inv.status === "pending_verification" ? (
-                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleVerify(inv)}
-                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all inline-flex items-center gap-1 shadow-sm cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Verifikasi</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenRejectModal(inv)}
-                            className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold transition-all inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <XCircle className="w-3.5 h-3.5" />
-                            <span>Tolak</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="px-2.5 py-1.5 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-rose-700 font-semibold text-[11px] cursor-pointer"
-                            onClick={() => cancelInvoice(inv)}
-                          >
-                            Batalkan
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          {inv.status === "paid" && inv.activationStatus === "pending_review" && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={retryingId === inv.id}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                                onClick={() => void retryActivation(inv)}
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                <span>{retryingId === inv.id ? "Memproses..." : "Proses Ulang"}</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold cursor-pointer"
-                                onClick={() => openReviewModal(inv)}
-                              >
-                                <ShieldCheck className="w-3 h-3" />
-                                <span>Tinjau Aktivasi</span>
-                              </button>
-                            </>
-                          )}
-                          {inv.status === "review_required" && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={reopeningId === inv.id}
-                                className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                                onClick={() => void reopenInvoice(inv)}
-                              >
-                                {reopeningId === inv.id ? "Membuka..." : "Buka 24 Jam"}
-                              </button>
-                              <button
-                                type="button"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold cursor-pointer"
-                                onClick={() => openReviewModal(inv)}
-                              >
-                                <ShieldCheck className="w-3 h-3" />
-                                <span>Tinjau</span>
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
-                            onClick={() => openReceiptModal(inv)}
-                          >
-                            Catat Mutasi
-                          </button>
-                          {["paid", "review_required"].includes(inv.status) && inv.activationStatus !== "refunded" && (
-                            <button
-                              type="button"
-                              className="text-xs font-semibold text-amber-700 hover:underline cursor-pointer"
-                              onClick={() => openAdjustmentModal(inv)}
-                            >
-                              Refund
-                            </button>
-                          )}
-                          {["unpaid", "rejected", "review_required", "expired"].includes(inv.status) && (
-                            <button
-                              type="button"
-                              className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
-                              onClick={() => cancelInvoice(inv)}
-                            >
-                              Batalkan
-                            </button>
-                          )}
-                          {inv.status === "paid" && inv.activationStatus === "active" && (
-                            <span className="text-emerald-700 font-semibold text-[11px]">Aktif</span>
-                          )}
-                        </div>
-                      )}
+                    <td className="py-3.5 px-4 text-right">
+                      {(() => {
+                        const items: RowActionItem[] = [];
+
+                        if (inv.status === "pending_verification") {
+                          items.push(
+                            {
+                              id: "verify",
+                              label: "Verifikasi Pembayaran",
+                              icon: <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                              tone: "success",
+                              onSelect: () => {
+                                void handleVerify(inv);
+                              },
+                            },
+                            {
+                              id: "reject",
+                              label: "Tolak Bukti",
+                              icon: <XCircle className="w-3.5 h-3.5" aria-hidden="true" />,
+                              tone: "warning",
+                              onSelect: () => handleOpenRejectModal(inv),
+                            }
+                          );
+                        } else {
+                          if (inv.status === "paid" && inv.activationStatus === "pending_review") {
+                            items.push(
+                              {
+                                id: "retry-activation",
+                                label:
+                                  retryingId === inv.id ? "Memproses..." : "Proses Ulang Aktivasi",
+                                icon: <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />,
+                                tone: "primary",
+                                disabled: retryingId === inv.id,
+                                onSelect: () => {
+                                  void retryActivation(inv);
+                                },
+                              },
+                              {
+                                id: "review-activation",
+                                label: "Tinjau Aktivasi",
+                                icon: <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />,
+                                tone: "primary",
+                                onSelect: () => openReviewModal(inv),
+                              }
+                            );
+                          }
+
+                          if (inv.status === "review_required") {
+                            items.push(
+                              {
+                                id: "reopen",
+                                label:
+                                  reopeningId === inv.id ? "Membuka..." : "Buka Kembali 24 Jam",
+                                icon: <Clock className="w-3.5 h-3.5" aria-hidden="true" />,
+                                tone: "primary",
+                                disabled: reopeningId === inv.id,
+                                onSelect: () => {
+                                  void reopenInvoice(inv);
+                                },
+                              },
+                              {
+                                id: "review",
+                                label: "Tinjau Tagihan",
+                                icon: <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />,
+                                tone: "primary",
+                                onSelect: () => openReviewModal(inv),
+                              }
+                            );
+                          }
+
+                          items.push({
+                            id: "receipt",
+                            label: "Catat Mutasi Manual",
+                            icon: <FileText className="w-3.5 h-3.5" aria-hidden="true" />,
+                            tone: "primary",
+                            onSelect: () => openReceiptModal(inv),
+                          });
+
+                          if (
+                            ["paid", "review_required"].includes(inv.status) &&
+                            inv.activationStatus !== "refunded"
+                          ) {
+                            items.push({
+                              id: "refund",
+                              label: "Catat Refund",
+                              icon: <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />,
+                              tone: "warning",
+                              onSelect: () => openAdjustmentModal(inv),
+                            });
+                          }
+                        }
+
+                        if (gatewayEnabled) {
+                          items.push({
+                            id: "check-gateway",
+                            label:
+                              checkingGateway === inv.id
+                                ? "Memeriksa Gateway..."
+                                : "Periksa Status Gateway",
+                            icon: <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />,
+                            disabled: checkingGateway === inv.id,
+                            onSelect: () => {
+                              void checkGateway(inv);
+                            },
+                          });
+                        }
+
+                        if (
+                          [
+                            "pending_verification",
+                            "unpaid",
+                            "rejected",
+                            "review_required",
+                            "expired",
+                          ].includes(inv.status)
+                        ) {
+                          items.push({
+                            id: "cancel",
+                            label: "Batalkan Tagihan",
+                            icon: <XCircle className="w-3.5 h-3.5" aria-hidden="true" />,
+                            tone: "danger",
+                            dividerBefore: items.length > 0,
+                            onSelect: () => {
+                              void cancelInvoice(inv);
+                            },
+                          });
+                        }
+
+                        return (
+                          <RowActionMenu
+                            label={`Aksi untuk invoice #${inv.invoiceNo}`}
+                            items={items}
+                            emptyFallback={
+                              inv.status === "paid" && inv.activationStatus === "active" ? (
+                                <span className="text-emerald-700 font-semibold text-[11px]">
+                                  Aktif
+                                </span>
+                              ) : null
+                            }
+                          />
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))

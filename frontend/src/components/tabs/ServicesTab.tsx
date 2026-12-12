@@ -22,6 +22,7 @@ import { useConfirm } from "../common/ConfirmContext";
 import { authHeaders } from "../../utils/api";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
 import { ModalWrapper } from "../common/ModalWrapper";
+import { RowActionMenu } from "../common/RowActionMenu";
 
 interface ServicesTabProps {
   tenantId: string;
@@ -411,24 +412,26 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditModal(service)}
-                          className="p-1.5 rounded-lg text-zinc-600 hover:text-blue-700 hover:bg-blue-50 border border-zinc-200 transition cursor-pointer"
-                          title="Edit Layanan"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(service)}
-                          className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 border border-zinc-200 transition cursor-pointer"
-                          title="Hapus Layanan"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      <RowActionMenu
+                        label={`Aksi untuk ${service.name}`}
+                        items={[
+                          {
+                            id: "edit",
+                            label: "Edit Layanan",
+                            icon: <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                            tone: "primary",
+                            onSelect: () => handleOpenEditModal(service),
+                          },
+                          {
+                            id: "delete",
+                            label: "Hapus Layanan",
+                            icon: <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                            tone: "danger",
+                            dividerBefore: true,
+                            onSelect: () => handleDelete(service),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))

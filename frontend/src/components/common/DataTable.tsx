@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   columnOrderingFeature,
   columnPinningFeature,
@@ -33,6 +34,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RotateCcw,
   Search,
   X,
 } from "lucide-react";
@@ -47,6 +49,7 @@ import {
   saveTablePreferences,
   type RangeBounds,
 } from "./dataTableHelpers";
+import { computeFloatingMenuPosition, type FloatingMenuPosition } from "./rowActionPosition";
 import type { FilterChoiceOption } from "./FilterPanel";
 
 const idCollator = new Intl.Collator("id-ID", { numeric: true, sensitivity: "base" });
@@ -83,12 +86,6 @@ export interface DataTableColumn<T extends RowData> {
   excludeFromExport?: boolean;
 }
 
-export interface ActiveFilterChip {
-  id: string;
-  label: string;
-  onRemove: () => void;
-}
-
 export interface DataTableProps<T extends RowData> {
   tableId: string;
   label: string;
@@ -103,7 +100,11 @@ export interface DataTableProps<T extends RowData> {
   initialPageSize?: number;
   paginationResetKey?: string;
   extraFilters?: React.ReactNode;
-  activeFilterChips?: ActiveFilterChip[];
+  extraFilterPanel?: {
+    content: React.ReactNode;
+    activeCount: number;
+    onReset: () => void;
+  };
   exportFilename?: string;
   onFilteredRowsChange?: (rows: T[]) => void;
   emptyMessage?: string;
@@ -129,41 +130,88 @@ function TablePopoverMenu({
   label,
   icon,
   count,
+  countLabel,
   children,
 }: {
   label: string;
   icon: React.ReactNode;
   count?: number;
+  countLabel?: string;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<FloatingMenuPosition>({
+    top: 0,
+    left: 0,
+    placement: "bottom",
+  });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
+  const updatePosition = useCallback(() => {
+    if (!triggerRef.current || typeof window === "undefined") return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= window.innerHeight) {
+      setOpen(false);
+      return;
+    }
+
+    const fallbackWidth = Math.min(384, window.innerWidth - 16);
+    const measuredWidth = panelRef.current?.offsetWidth || fallbackWidth;
+    const measuredHeight = panelRef.current?.offsetHeight || Math.min(448, window.innerHeight * 0.65);
+    const next = computeFloatingMenuPosition(
+      rect,
+      measuredWidth,
+      measuredHeight,
+      window.innerWidth,
+      window.innerHeight
+    );
+    setPosition((prev) =>
+      prev.top === next.top && prev.left === next.left && prev.placement === next.placement ? prev : next
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+  }, [open, updatePosition]);
+
   useEffect(() => {
     if (!open) return;
+
+    const close = () => setOpen(false);
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (!panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) {
-        setOpen(false);
+        close();
       }
+    };
+
+    const handleScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && panelRef.current?.contains(target)) return;
+      updatePosition();
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      setOpen(false);
+      close();
       triggerRef.current?.focus();
     };
 
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScroll, true);
+    window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScroll, true);
+      window.removeEventListener("resize", close);
     };
-  }, [open]);
+  }, [open, updatePosition]);
 
   return (
     <div className="relative">
@@ -171,7 +219,7 @@ function TablePopoverMenu({
         ref={triggerRef}
         type="button"
         aria-expanded={open}
-        aria-controls={menuId}
+        aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((prev) => !prev)}
         className={toolbarBtnClass}
       >
@@ -180,21 +228,26 @@ function TablePopoverMenu({
         {Boolean(count) && (
           <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-900">
             {count}
+            {countLabel && <span className="sr-only"> {countLabel}</span>}
           </span>
         )}
       </button>
 
-      {open && (
-        <div
-          id={menuId}
-          ref={panelRef}
-          role="group"
-          aria-label={label}
-          className="absolute right-0 top-full z-30 mt-1.5 max-h-[min(65dvh,28rem)] w-[min(24rem,calc(100vw-2rem))] min-w-0 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-3 shadow-xl"
-        >
-          {children}
-        </div>
-      )}
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            id={menuId}
+            ref={panelRef}
+            role="group"
+            aria-label={label}
+            style={{ top: position.top, left: position.left }}
+            className="fixed z-[75] max-h-[min(65dvh,28rem)] w-[min(24rem,calc(100vw-1rem))] min-w-0 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-3 shadow-xl"
+          >
+            {children}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
@@ -213,7 +266,7 @@ export function DataTable<T extends RowData>({
   initialPageSize = 10,
   paginationResetKey,
   extraFilters,
-  activeFilterChips = [],
+  extraFilterPanel,
   exportFilename,
   onFilteredRowsChange,
   emptyMessage = "Tidak ada data yang ditemukan",
@@ -305,11 +358,12 @@ export function DataTable<T extends RowData>({
     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
   };
 
-  const resetBuiltinFilters = () => {
+  const resetFilters = () => {
     setChoices({});
     setBounds({});
     setCombine("all");
     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+    extraFilterPanel?.onReset();
   };
 
   const filterableColumns = useMemo(
@@ -476,7 +530,10 @@ export function DataTable<T extends RowData>({
 
   const startPinId = columnPinning.start[0];
   const endPinId = columnPinning.end[columnPinning.end.length - 1];
-  const hasStartPin = Boolean(startPinId && columnVisibility[startPinId] !== false);
+  const isVisiblePin = (id: string | undefined) =>
+    id !== undefined && columnsById.has(id) && columnVisibility[id] !== false;
+  const hasStartPin = isVisiblePin(startPinId);
+  const pinnedColumnCount = Number(hasStartPin) + Number(isVisiblePin(endPinId));
 
   const orderedColumnDefs = useMemo(
     () =>
@@ -520,37 +577,14 @@ export function DataTable<T extends RowData>({
     setColumnPinning(initialPinning);
   };
 
-  const builtinChips: ActiveFilterChip[] = activeBuiltinFilterColumns.map((col) => {
-    let summary = "";
-    if (col.filter?.kind === "choices") {
-      const selected = choices[col.id] ?? [];
-      summary = col.filter.options
-        .filter((opt) => selected.includes(opt.value))
-        .map((opt) => opt.label)
-        .join(", ");
-    } else {
-      const b = bounds[col.id] ?? { min: "", max: "" };
-      summary = `${b.min || "Awal"} – ${b.max || "Akhir"}`;
-    }
-    return {
-      id: `builtin-${col.id}`,
-      label: `${col.header} · ${summary}`,
-      onRemove: () => {
-        setChoices((prev) => ({ ...prev, [col.id]: [] }));
-        setBounds((prev) => ({ ...prev, [col.id]: { min: "", max: "" } }));
-        setPagination((prev) => ({ ...prev, pageIndex: 0 }));
-      },
-    };
-  });
-
-  const combinedChips = [...builtinChips, ...activeFilterChips];
+  const activeFilterCount = activeBuiltinFilterColumns.length + (extraFilterPanel?.activeCount ?? 0);
   const totalSelectedCount = selectedIdsSet.size;
   const visibleColumnCount = table.getVisibleLeafColumns().length;
 
   return (
     <div className="rounded-xl border border-zinc-200 bg-white shadow-2xs min-w-0">
       {/* Table Toolbar */}
-      <div className="space-y-2.5 px-3 py-3 sm:px-4">
+      <div className="px-3 py-3 sm:px-4">
         {toolbarLeading}
 
         <div className="flex flex-wrap items-center gap-2">
@@ -584,12 +618,19 @@ export function DataTable<T extends RowData>({
           <div className="flex flex-wrap items-center gap-1.5">
             {extraFilters}
 
-            {filterableColumns.length > 0 && (
+            {(filterableColumns.length > 0 || Boolean(extraFilterPanel)) && (
               <FilterPanel
                 title={`Filter ${label.toLocaleLowerCase("id-ID")}`}
-                activeCount={activeBuiltinFilterColumns.length}
-                onReset={resetBuiltinFilters}
+                activeCount={activeFilterCount}
+                showActiveBadge={false}
+                onReset={resetFilters}
               >
+                {extraFilterPanel?.content}
+
+                {extraFilterPanel && filterableColumns.length > 0 && (
+                  <div className="border-t border-zinc-200 pt-4" />
+                )}
+
                 {filterableColumns.map((col) => {
                   const filter = col.filter!;
                   if (filter.kind === "choices") {
@@ -664,6 +705,17 @@ export function DataTable<T extends RowData>({
                   </div>
                 )}
               </FilterPanel>
+            )}
+
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className={toolbarBtnClass}
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
+                <span>Reset filter</span>
+              </button>
             )}
 
             {/* Multi-Column Sort Menu */}
@@ -790,6 +842,8 @@ export function DataTable<T extends RowData>({
             <TablePopoverMenu
               label="Kolom"
               icon={<Columns3 className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />}
+              count={pinnedColumnCount}
+              countLabel="kolom disematkan"
             >
               <div className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
@@ -908,24 +962,6 @@ export function DataTable<T extends RowData>({
             )}
           </div>
         </div>
-
-        {/* Active Filter Chips */}
-        {combinedChips.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5" aria-label="Filter aktif">
-            {combinedChips.map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={chip.onRemove}
-                aria-label={`Hapus filter ${chip.label}`}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-left text-[11px] font-semibold text-blue-900 hover:bg-blue-100 cursor-pointer transition-colors"
-              >
-                <span className="truncate">{chip.label}</span>
-                <X className="h-3 w-3 shrink-0" />
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Safe Multi-Row Selection Bar (Read / Export Only) */}
@@ -977,7 +1013,7 @@ export function DataTable<T extends RowData>({
         tabIndex={0}
         role="region"
         aria-label={`Area tabel ${label}`}
-        className="overflow-x-auto border-y border-zinc-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+        className="isolate overflow-x-auto border-y border-zinc-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
       >
         <table aria-label={label} className="w-full text-left text-xs text-zinc-800">
           <thead className="bg-zinc-50 text-zinc-700 border-b border-zinc-200">
@@ -986,7 +1022,7 @@ export function DataTable<T extends RowData>({
                 <th
                   scope="col"
                   className={`w-10 p-0 bg-zinc-50 ${
-                    hasStartPin ? "sticky left-0 z-10" : ""
+                    hasStartPin ? "md:sticky md:left-0 md:z-10" : ""
                   }`}
                 >
                   <label className="flex min-h-10 min-w-10 cursor-pointer items-center justify-center">
@@ -1010,9 +1046,11 @@ export function DataTable<T extends RowData>({
                   const isPinnedStartEdge = header.column.id === startPinId;
                   const isPinnedEndEdge = header.column.id === endPinId;
                   const pinStickyClass = isPinnedStartEdge
-                    ? "sticky left-10 z-10 bg-zinc-50 shadow-[1px_0_0_0_#e4e4e7]"
+                    ? "md:sticky md:left-10 md:z-10 md:bg-zinc-50 md:shadow-[1px_0_0_0_#e4e4e7]"
                     : isPinnedEndEdge
-                    ? "sticky right-0 z-10 bg-zinc-50 shadow-[-1px_0_0_0_#e4e4e7]"
+                    ? colDef?.id === "actions"
+                      ? "sticky right-0 z-10 bg-zinc-50 shadow-[-1px_0_0_0_#e4e4e7]"
+                      : "md:sticky md:right-0 md:z-10 md:bg-zinc-50 md:shadow-[-1px_0_0_0_#e4e4e7]"
                     : "";
 
                   const alignClass =
@@ -1086,7 +1124,7 @@ export function DataTable<T extends RowData>({
                   <tr key={row.id} className={`group transition-colors ${rowBg}`}>
                     <td
                       className={`w-10 p-0 ${
-                        hasStartPin ? `sticky left-0 z-10 ${stickyBg}` : ""
+                        hasStartPin ? `md:sticky md:left-0 md:z-10 ${stickyBg}` : ""
                       }`}
                     >
                       <label className="flex min-h-11 min-w-10 cursor-pointer items-center justify-center">
@@ -1105,9 +1143,11 @@ export function DataTable<T extends RowData>({
                       const isPinnedStartEdge = cell.column.id === startPinId;
                       const isPinnedEndEdge = cell.column.id === endPinId;
                       const pinStickyClass = isPinnedStartEdge
-                        ? `sticky left-10 z-10 ${stickyBg} shadow-[1px_0_0_0_#e4e4e7]`
+                        ? `md:sticky md:left-10 md:z-10 ${stickyBg} md:shadow-[1px_0_0_0_#e4e4e7]`
                         : isPinnedEndEdge
-                        ? `sticky right-0 z-10 ${stickyBg} shadow-[-1px_0_0_0_#e4e4e7]`
+                        ? colDef?.id === "actions"
+                          ? `sticky right-0 z-10 ${stickyBg} shadow-[-1px_0_0_0_#e4e4e7]`
+                          : `md:sticky md:right-0 md:z-10 ${stickyBg} md:shadow-[-1px_0_0_0_#e4e4e7]`
                         : "";
 
                       const alignClass =
@@ -1152,16 +1192,13 @@ export function DataTable<T extends RowData>({
                   ) : (
                     <div className="space-y-2">
                       <p className="text-xs text-zinc-500">{emptyMessage}</p>
-                      {(query || activeBuiltinFilterColumns.length > 0) && (
+                      {query && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setSearch("");
-                            resetBuiltinFilters();
-                          }}
+                          onClick={() => setSearch("")}
                           className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 cursor-pointer"
                         >
-                          Reset pencarian & filter
+                          Hapus pencarian
                         </button>
                       )}
                     </div>

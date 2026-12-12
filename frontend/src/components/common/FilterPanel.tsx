@@ -71,6 +71,7 @@ interface FilterPanelProps {
   title: string;
   subtitle?: string;
   activeCount: number;
+  showActiveBadge?: boolean;
   onReset?: () => void;
   resetDisabled?: boolean;
   buttonLabel?: string;
@@ -88,6 +89,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   title,
   subtitle,
   activeCount,
+  showActiveBadge = true,
   onReset,
   resetDisabled,
   buttonLabel = "Filter",
@@ -189,6 +191,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   }, [isOpen]);
 
   const isResetDisabled = resetDisabled ?? activeCount === 0;
+  const hasActiveBadge = showActiveBadge && activeCount > 0;
 
   const panelVariants = prefersReducedMotion
     ? {
@@ -258,7 +261,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                   <h2 id={titleId} className="truncate text-base font-semibold text-zinc-900">
                     {title}
                   </h2>
-                  {activeCount > 0 && (
+                  {hasActiveBadge && (
                     <span className="inline-flex shrink-0 items-center rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-900 border border-blue-200">
                       {activeCount} aktif
                     </span>
@@ -325,14 +328,14 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         aria-haspopup="dialog"
         title={buttonTitle || title}
         className={`inline-flex min-h-[44px] sm:min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-          activeCount > 0
+          hasActiveBadge
             ? "border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100"
             : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100"
         } ${buttonClassName}`}
       >
         <Filter className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>{buttonLabel}</span>
-        {activeCount > 0 && (
+        {hasActiveBadge && (
           <span className="rounded bg-blue-200/80 px-1.5 py-0.2 text-[11px] font-bold text-blue-950">
             <span className="sr-only">aktif </span>
             {activeCount}

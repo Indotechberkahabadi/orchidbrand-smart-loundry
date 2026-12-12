@@ -5,7 +5,7 @@ export interface PageToolbarProps {
   badge?: React.ReactNode;
   tabs?: React.ReactNode;
   actions?: React.ReactNode;
-  sticky?: boolean;
+  sticky?: boolean | "always";
   className?: string;
 }
 
@@ -17,7 +17,9 @@ export const PageToolbar: React.FC<PageToolbarProps> = ({
   sticky = true,
   className = "",
 }) => {
-  const stickyClass = sticky
+  const stickyClass = sticky === "always"
+    ? "sticky top-[var(--app-header-height,52px)] z-10"
+    : sticky
     ? "lg:sticky lg:top-[calc(var(--app-header-height,52px)+8px)] lg:z-10"
     : "";
 

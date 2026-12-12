@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Plus, Building2, Store, KeyRound, CreditCard, Pencil, Sparkles, Clock, CheckCircle2, Trash2, Power } from "lucide-react";
 import { Tenant, User } from "../../types";
 import { ShadcnDataTable, ColumnDef } from "../common/ShadcnDataTable";
+import { RowActionMenu, RowActionItem } from "../common/RowActionMenu";
 import { ResetPasswordModal } from "../modals/ResetPasswordModal";
 import { EditTenantModal } from "../modals/EditTenantModal";
 import { AdminExtendModal } from "../modals/AdminExtendModal";
@@ -119,22 +120,10 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({
         const ownerName = t.owner?.name || ownerUser?.name;
         const ownerEmail = t.owner?.email || ownerUser?.email;
         return (
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="min-w-0">
-              <div className="font-semibold text-zinc-900 text-xs whitespace-nowrap">{ownerName || "—"}</div>
-              {ownerEmail && (
-                <div className="text-[10px] text-zinc-400 font-mono truncate max-w-[120px]">{ownerEmail}</div>
-              )}
-            </div>
-            {onResetPassword && ownerUser && (
-              <button
-                type="button"
-                onClick={() => setUserToReset(ownerUser)}
-                className="p-1 rounded-md border border-zinc-200 text-zinc-400 hover:text-blue-700 hover:bg-blue-50 transition shrink-0"
-                title={`Reset Password ${ownerUser.name}`}
-              >
-                <KeyRound className="w-3 h-3" />
-              </button>
+          <div className="min-w-0">
+            <div className="font-semibold text-zinc-900 text-xs whitespace-nowrap">{ownerName || "—"}</div>
+            {ownerEmail && (
+              <div className="text-[10px] text-zinc-400 font-mono truncate max-w-[140px]">{ownerEmail}</div>
             )}
           </div>
         );
@@ -245,55 +234,70 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({
     // 6. Actions
     {
       id: "actions",
-      header: "",
-      align: "center",
-      className: "w-[110px]",
+      header: "Aksi",
+      align: "right",
+      className: "w-12",
       cell: (t) => {
         const isActive = (t.status || "active") === "active";
-        return (
-          <div className="flex items-center justify-center gap-1">
-            <button
-              type="button"
-              onClick={() => setTenantToExtend(t)}
-              className="p-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 transition cursor-pointer"
-              title="Perpanjang Masa Aktif & Catat Kas"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setTenantToEdit(t)}
-              className="p-1.5 rounded-lg border border-zinc-200 text-zinc-400 hover:text-amber-600 hover:bg-amber-50 hover:border-amber-200 transition cursor-pointer"
-              title="Edit cabang"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
-            {onToggleTenantStatus && (
-              <button
-                type="button"
-                onClick={() => onToggleTenantStatus(t.id, t.status || "active", t.outletName)}
-                className={`p-1.5 rounded-lg border transition cursor-pointer ${
-                  isActive
-                    ? "border-amber-200 text-amber-500 hover:bg-amber-50 hover:border-amber-300"
-                    : "border-emerald-200 text-emerald-500 hover:bg-emerald-50 hover:border-emerald-300"
-                }`}
-                title={isActive ? "Nonaktifkan cabang" : "Aktifkan cabang"}
-              >
-                <Power className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {onDeleteTenant && (
-              <button
-                type="button"
-                onClick={() => onDeleteTenant(t.id, t.outletName)}
-                className="p-1.5 rounded-lg border border-zinc-200 text-zinc-300 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 transition cursor-pointer"
-                title="Hapus cabang permanen"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+        const ownerUser = users?.find(
+          (u) =>
+            (t.owner?.id && u.id === t.owner.id) ||
+            (t.userId && u.id === t.userId) ||
+            (t.owner?.email && u.email.toLowerCase() === t.owner.email.toLowerCase()) ||
+            (u.tenantId === t.id && u.role === "tenant_owner")
         );
+
+        const items: RowActionItem[] = [
+          {
+            id: "extend",
+            label: "Perpanjang Masa Aktif",
+            icon: <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />,
+            tone: "primary",
+            onSelect: () => setTenantToExtend(t),
+          },
+          {
+            id: "edit",
+            label: "Edit Cabang",
+            icon: <Pencil className="w-3.5 h-3.5" aria-hidden="true" />,
+            onSelect: () => setTenantToEdit(t),
+          },
+          ...(onResetPassword && ownerUser
+            ? [
+                {
+                  id: "reset-password",
+                  label: "Reset Password Pemilik",
+                  icon: <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />,
+                  onSelect: () => setUserToReset(ownerUser),
+                },
+              ]
+            : []),
+          ...(onToggleTenantStatus
+            ? [
+                {
+                  id: "toggle-status",
+                  label: isActive ? "Nonaktifkan Cabang" : "Aktifkan Cabang",
+                  icon: <Power className="w-3.5 h-3.5" aria-hidden="true" />,
+                  tone: (isActive ? "warning" : "success") as "warning" | "success",
+                  dividerBefore: true,
+                  onSelect: () => onToggleTenantStatus(t.id, t.status || "active", t.outletName),
+                },
+              ]
+            : []),
+          ...(onDeleteTenant
+            ? [
+                {
+                  id: "delete",
+                  label: "Hapus Cabang Permanen",
+                  icon: <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                  tone: "danger" as const,
+                  dividerBefore: !onToggleTenantStatus,
+                  onSelect: () => onDeleteTenant(t.id, t.outletName),
+                },
+              ]
+            : []),
+        ];
+
+        return <RowActionMenu label={`Aksi untuk ${t.outletName}`} items={items} />;
       },
     },
   ];

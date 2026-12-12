@@ -23,6 +23,7 @@ import { ReferralCodeShareBox } from "./ReferralCodeShareBox";
 import { ReferralCodeTenantActivationList } from "./ReferralCodeTenantActivationList";
 import { ModalWrapper } from "../../common/ModalWrapper";
 import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
+import { RowActionMenu, RowActionItem } from "../../common/RowActionMenu";
 
 interface ReferralCodesTabProps {
   currentUser?: User;
@@ -445,47 +446,47 @@ export const ReferralCodesTab: React.FC<ReferralCodesTabProps> = ({ currentUser,
 
                       {/* Action buttons */}
                       <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {/* Share Box */}
-                          <button
-                            onClick={() => setShareCode(code)}
-                            title="Bagikan Link / QR"
-                            className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 transition cursor-pointer"
-                          >
-                            <Share2 className="w-4 h-4" />
-                          </button>
-
-                          {/* Stats */}
-                          <button
-                            onClick={() => handleOpenStats(code)}
-                            title="Lihat Performa"
-                            className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 transition cursor-pointer"
-                          >
-                            <BarChart2 className="w-4 h-4" />
-                          </button>
-
-                          {/* Edit */}
-                          {canManage && (
-                            <button
-                              onClick={() => handleOpenEdit(code)}
-                              title="Ubah Kupon"
-                              className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 transition cursor-pointer"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                          )}
-
-                          {/* Delete */}
-                          {isSuperadmin && (
-                            <button
-                              onClick={() => handleDelete(code.id, code.code)}
-                              title="Hapus Kupon"
-                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
+                        <RowActionMenu
+                          label={`Aksi untuk kode ${code.code}`}
+                          items={[
+                            {
+                              id: "share",
+                              label: "Bagikan Link / QR",
+                              icon: <Share2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                              tone: "primary",
+                              onSelect: () => setShareCode(code),
+                            },
+                            {
+                              id: "stats",
+                              label: "Lihat Performa",
+                              icon: <BarChart2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                              onSelect: () => handleOpenStats(code),
+                            },
+                            ...(canManage
+                              ? [
+                                  {
+                                    id: "edit",
+                                    label: "Ubah Kupon",
+                                    icon: <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                                    tone: "warning" as const,
+                                    onSelect: () => handleOpenEdit(code),
+                                  },
+                                ]
+                              : []),
+                            ...(isSuperadmin
+                              ? ([
+                                  {
+                                    id: "delete",
+                                    label: "Hapus Kupon",
+                                    icon: <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                                    tone: "danger",
+                                    dividerBefore: true,
+                                    onSelect: () => handleDelete(code.id, code.code),
+                                  },
+                                ] as RowActionItem[])
+                              : []),
+                          ]}
+                        />
                       </td>
                     </tr>
                   );

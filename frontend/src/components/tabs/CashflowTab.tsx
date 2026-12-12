@@ -3,6 +3,7 @@ import React, { useState, useMemo } from "react";
 import { Plus, TrendingUp, DollarSign, Trash2, Store, CheckCircle2, Calculator } from "lucide-react";
 import { CashflowStats, Expense, Order, Role, Tenant } from "../../types";
 import { DataTable, DataTableColumn } from "../common/DataTable";
+import { RowActionMenu } from "../common/RowActionMenu";
 import { CompactMetricStrip, PageToolbar } from "../common/PageToolbar";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
 import { formatCurrency, formatSignedCurrency } from "../../utils/formatUtils";
@@ -88,7 +89,6 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
     {
       id: "date",
       header: "Tanggal",
-      pin: "left",
       enableHiding: false,
       accessorFn: (item) => item.date,
       filter: { kind: "date" },
@@ -206,6 +206,7 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
       header: "Aksi",
       align: "right",
       pin: "right",
+      className: "w-12",
       enableHiding: false,
       enableSorting: false,
       excludeFromExport: true,
@@ -231,14 +232,18 @@ export const CashflowTab: React.FC<CashflowTabProps> = ({
               Sistem
             </span>
           ) : (
-            <button
-              type="button"
-              onClick={() => onDeleteExpense(item.id)}
-              className="text-zinc-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition cursor-pointer"
-              title="Hapus Catatan"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+            <RowActionMenu
+              label={`Aksi untuk ${item.category}`}
+              items={[
+                {
+                  id: "delete",
+                  label: "Hapus Catatan",
+                  icon: <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                  tone: "danger",
+                  onSelect: () => onDeleteExpense(item.id),
+                },
+              ]}
+            />
           )
         ) : (
           <span

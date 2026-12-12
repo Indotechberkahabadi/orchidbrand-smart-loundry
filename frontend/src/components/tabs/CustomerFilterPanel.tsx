@@ -65,7 +65,18 @@ interface CustomerFilterPanelProps {
   canSeeCustomerTotals: boolean;
 }
 
-export function CustomerFilterPanel({
+export function countActiveCustomerFilters(filters: CustomerFilters, showTenants: boolean): number {
+  const defaults = defaultCustomerFilters();
+  return [
+    filters.period !== defaults.period ||
+      (filters.period === "custom_months" && (filters.months.length > 0 || filters.year !== defaults.year)),
+    filters.segments.length > 0,
+    showTenants && filters.tenantIds.length > 0,
+    filters.sort !== defaults.sort,
+  ].filter(Boolean).length;
+}
+
+export function CustomerFilterFields({
   filters,
   onChange,
   availableYears,
@@ -74,21 +85,9 @@ export function CustomerFilterPanel({
   canSeeCustomerTotals,
 }: CustomerFilterPanelProps) {
   const prefersReducedMotion = useReducedMotion();
-  const defaults = defaultCustomerFilters();
-  const activeCount = [
-    filters.period !== defaults.period ||
-      (filters.period === "custom_months" && (filters.months.length > 0 || filters.year !== defaults.year)),
-    filters.segments.length > 0,
-    showTenants && filters.tenantIds.length > 0,
-    filters.sort !== defaults.sort,
-  ].filter(Boolean).length;
 
   return (
-    <FilterPanel
-      title="Filter pelanggan"
-      activeCount={activeCount}
-      onReset={() => onChange(defaults)}
-    >
+    <>
       <FilterChoiceGroup
         legend="Periode"
         type="radio"
@@ -173,6 +172,21 @@ export function CustomerFilterPanel({
           />
         </div>
       )}
+    </>
+  );
+}
+
+export function CustomerFilterPanel(props: CustomerFilterPanelProps) {
+  const defaults = defaultCustomerFilters();
+  const activeCount = countActiveCustomerFilters(props.filters, props.showTenants);
+
+  return (
+    <FilterPanel
+      title="Filter pelanggan"
+      activeCount={activeCount}
+      onReset={() => props.onChange(defaults)}
+    >
+      <CustomerFilterFields {...props} />
     </FilterPanel>
   );
 }

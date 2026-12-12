@@ -24,6 +24,7 @@ import { useConfirm } from "../../common/ConfirmContext";
 import { SubscriptionInvoicesTab } from "./SubscriptionInvoicesTab";
 import { ModalWrapper } from "../../common/ModalWrapper";
 import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
+import { RowActionMenu } from "../../common/RowActionMenu";
 
 interface PlatformCashflowRecord {
   id: string;
@@ -437,13 +438,20 @@ export const PlatformFinanceTab: React.FC = () => {
                       {r.type === "income" ? "+" : "-"} Rp {r.amount.toLocaleString("id-ID")}
                     </td>
                     <td className="py-3.5 px-3 text-right">
-                      <button
-                        onClick={() => handleDelete(r)}
-                        className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                        title="Hapus catatan"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <RowActionMenu
+                        label={`Aksi untuk ${r.description}`}
+                        items={[
+                          {
+                            id: "delete",
+                            label: "Hapus Catatan",
+                            icon: <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                            tone: "danger",
+                            onSelect: () => {
+                              void handleDelete(r);
+                            },
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))

@@ -720,7 +720,7 @@ export default function App() {
         />
 
         {/* Dynamic Tab Body */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className={`mx-auto w-full flex-1 p-4 sm:p-6 lg:p-8 ${activeTab === "orders" ? "" : "max-w-7xl"}`}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeTab}

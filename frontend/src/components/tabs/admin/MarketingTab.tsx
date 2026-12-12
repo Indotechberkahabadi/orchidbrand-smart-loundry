@@ -28,6 +28,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
+import { RowActionMenu } from "../../common/RowActionMenu";
 import { User, MarketingProfile } from "../../../types";
 import { useMarketing, MarketingReferralCode } from "../../../hooks/useMarketing";
 import { MarketingFormModal } from "./MarketingFormModal";
@@ -486,36 +487,39 @@ export const MarketingTab: React.FC<MarketingTabProps> = ({ currentUser, autoOpe
 
                           {/* Aksi */}
                           <td className="py-3.5 px-4 text-right">
-                            <div className="flex items-center justify-end gap-1">
-                              <button
-                                onClick={() => handleOpenEdit(p)}
-                                className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 transition cursor-pointer"
-                                title="Ubah Profil Anggota"
-                                disabled={actionLoading === p.id}
-                              >
-                                <Edit2 className="w-4 h-4" />
-                              </button>
-                              <button
-                                onClick={() => handleToggleStatus(p.id, p.userName || "Marketing", p.userStatus)}
-                                className={`p-1.5 rounded-lg transition cursor-pointer ${
-                                  p.userStatus === "inactive"
-                                    ? "text-emerald-600 hover:bg-emerald-50"
-                                    : "text-amber-500 hover:bg-amber-50"
-                                }`}
-                                title={p.userStatus === "inactive" ? "Aktifkan akun" : "Nonaktifkan akun"}
-                                disabled={actionLoading === p.id}
-                              >
-                                <Power className="w-4 h-4" />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteProfile(p.id, p.userName || "Marketing")}
-                                className="p-1.5 rounded-lg text-zinc-300 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                title="Arsipkan akun marketing"
-                                disabled={actionLoading === p.id}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
+                            <RowActionMenu
+                              label={`Aksi untuk ${p.userName || "Marketing"}`}
+                              items={[
+                                {
+                                  id: "edit",
+                                  label: "Ubah Profil",
+                                  icon: <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                                  tone: "primary",
+                                  disabled: actionLoading === p.id,
+                                  onSelect: () => handleOpenEdit(p),
+                                },
+                                {
+                                  id: "toggle-status",
+                                  label:
+                                    p.userStatus === "inactive" ? "Aktifkan Akun" : "Nonaktifkan Akun",
+                                  icon: <Power className="w-3.5 h-3.5" aria-hidden="true" />,
+                                  tone: p.userStatus === "inactive" ? "success" : "warning",
+                                  disabled: actionLoading === p.id,
+                                  onSelect: () =>
+                                    handleToggleStatus(p.id, p.userName || "Marketing", p.userStatus),
+                                },
+                                {
+                                  id: "archive",
+                                  label: "Arsipkan Akun",
+                                  icon: <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                                  tone: "danger",
+                                  dividerBefore: true,
+                                  disabled: actionLoading === p.id,
+                                  onSelect: () =>
+                                    handleDeleteProfile(p.id, p.userName || "Marketing"),
+                                },
+                              ]}
+                            />
                           </td>
                         </tr>
                       ))

@@ -22,6 +22,7 @@ import { canReceiveOrderPayment, orderPaymentLabel } from "../../utils/orderCash
 import { businessDateKey, WIB_TIME_ZONE } from "../../utils/businessDate";
 import { Order, Role, Tenant } from "../../types";
 import { DataTable, DataTableColumn } from "../common/DataTable";
+import { RowActionMenu, RowActionItem } from "../common/RowActionMenu";
 import { CompactMetricStrip, PageToolbar } from "../common/PageToolbar";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
 import { DonutChart, BarChart, StatProgressBar } from "../common/Charts";
@@ -135,7 +136,6 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
     {
       id: "invoice",
       header: "No. Nota",
-      pin: "left",
       enableHiding: false,
       accessorFn: (order) => order.invoiceNo,
       exportValue: (order) => order.invoiceNo,
@@ -424,97 +424,146 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
       header: "Aksi",
       align: "right",
       pin: "right",
+      className: "w-12",
       enableHiding: false,
       enableSorting: false,
       excludeFromExport: true,
       accessorFn: (order) => order.id,
-      cell: (order) => (
-        <div className="flex items-center justify-end gap-1.5">
-          <button type="button" onClick={() => onOpenReceiptModal(order)} title="Lihat / Cetak Nota" aria-label={`Lihat / Cetak Nota ${order.invoiceNo}`} className="p-1.5 rounded-lg text-zinc-600 hover:text-blue-700 hover:bg-blue-50 border border-zinc-200 transition"><Printer className="w-3.5 h-3.5" /></button>
-          {/* Edit Data Pesanan (Khusus Operasional Kasir) */}
-          {!isSuperAdmin && order.status !== "completed" && order.status !== "cancelled" && order.paymentStatus === "unpaid" && (
-            <button type="button" onClick={() => onOpenEditOrderModal(order)}
-              className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-amber-50" title="Edit Pesanan">
-              <Edit3 className="h-4 w-4" />
-            </button>
-          )}
+      cell: (order) => {
+        const canEdit =
+          !isSuperAdmin &&
+          order.status !== "completed" &&
+          order.status !== "cancelled" &&
+          order.paymentStatus === "unpaid";
+        const canSendWa = order.status !== "completed" && order.status !== "cancelled";
+        const hasWaLogs = Boolean(
+          onOpenWaLogsModal && (order.waSent || (order.waLogsCount && order.waLogsCount > 0))
+        );
+        const canCancel =
+          !isSuperAdmin &&
+          order.status !== "cancelled" &&
+          (currentUserRole === "tenant_owner" ||
+            (order.paymentStatus === "unpaid" && order.status !== "completed"));
+        const canDelete =
+          currentUserRole === "tenant_owner" &&
+          order.status === "cancelled" &&
+          order.paymentStatus === "unpaid" &&
+          !order.replacesOrderId;
+        const canReplace =
+          currentUserRole === "tenant_owner" &&
+          order.paymentStatus === "refunded" &&
+          !order.replacementOrderId;
 
-          {/* WhatsApp Notification: Siap Diambil / Konfirmasi Pesanan */}
-          {order.status !== "completed" && order.status !== "cancelled" && (
-            <button
-              type="button"
-              disabled={sendingWaId === order.id}
-              onClick={async (e) => {
-                if (isWaConnected && onSendDirectWa && !e.shiftKey) {
-                  setSendingWaId(order.id);
-                  try {
-                    await onSendDirectWa(order);
-                  } finally {
-                    setSendingWaId(null);
-                  }
-                } else {
-                  window.open(getWaLink(order), "_blank");
-                }
-              }}
-              className={`p-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50 ${
-                order.status === "ready"
-                  ? isOrderOverdue(order)
-                    ? "bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
-                    : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
-                  : "bg-sky-600 hover:bg-sky-700 text-white shadow-xs"
-              }`}
-              title={
-                isWaConnected
-                  ? order.status === "ready"
-                    ? "Kirim Langsung Notifikasi Siap Diambil via WhatsApp Toko (Owner)"
-                    : "Kirim Langsung Konfirmasi Nota via WhatsApp Toko (Owner)"
-                  : order.status === "ready"
-                    ? "Buka WhatsApp Web (Kirim Notifikasi Siap Diambil)"
-                    : "Buka WhatsApp Web (Kirim Konfirmasi Nota)"
-              }
-            >
-              {sendingWaId === order.id ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <WhatsAppIcon className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
+        const items: RowActionItem[] = [
+          {
+            id: "receipt",
+            label: "Lihat / Cetak Nota",
+            icon: <Printer className="w-3.5 h-3.5" aria-hidden="true" />,
+            tone: "primary",
+            onSelect: () => onOpenReceiptModal(order),
+          },
+          ...(canEdit
+            ? [
+                {
+                  id: "edit",
+                  label: "Edit Pesanan",
+                  icon: <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />,
+                  onSelect: () => onOpenEditOrderModal(order),
+                },
+              ]
+            : []),
+          ...(canSendWa
+            ? isWaConnected && onSendDirectWa
+              ? [
+                  {
+                    id: "wa-direct",
+                    label: sendingWaId === order.id ? "Mengirim WhatsApp..." : "Kirim WhatsApp Langsung",
+                    hint: order.status === "ready" ? "Notifikasi siap diambil" : "Konfirmasi nota",
+                    icon:
+                      sendingWaId === order.id ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <WhatsAppIcon className="w-3.5 h-3.5" />
+                      ),
+                    tone: "success" as const,
+                    disabled: sendingWaId === order.id,
+                    onSelect: () => {
+                      setSendingWaId(order.id);
+                      void onSendDirectWa(order).finally(() => setSendingWaId(null));
+                    },
+                  },
+                  {
+                    id: "wa-web",
+                    label: "Buka WhatsApp Web",
+                    icon: <WhatsAppIcon className="w-3.5 h-3.5" />,
+                    onSelect: () => {
+                      window.open(getWaLink(order), "_blank");
+                    },
+                  },
+                ]
+              : [
+                  {
+                    id: "wa-web",
+                    label: "Kirim via WhatsApp Web",
+                    hint: order.status === "ready" ? "Notifikasi siap diambil" : "Konfirmasi nota",
+                    icon: <WhatsAppIcon className="w-3.5 h-3.5" />,
+                    tone: "success" as const,
+                    onSelect: () => {
+                      window.open(getWaLink(order), "_blank");
+                    },
+                  },
+                ]
+            : []),
+          ...(hasWaLogs
+            ? [
+                {
+                  id: "wa-logs",
+                  label: "Riwayat Log WhatsApp",
+                  icon: <History className="w-3.5 h-3.5" aria-hidden="true" />,
+                  tone: "success" as const,
+                  onSelect: () => onOpenWaLogsModal!(order),
+                },
+              ]
+            : []),
+          ...(canReplace
+            ? [
+                {
+                  id: "replace",
+                  label: "Buat Nota Pengganti",
+                  icon: <Plus className="w-3.5 h-3.5" aria-hidden="true" />,
+                  tone: "primary" as const,
+                  onSelect: () => onReplaceOrder(order),
+                },
+              ]
+            : []),
+          ...(canCancel
+            ? [
+                {
+                  id: "cancel",
+                  label: "Batalkan Pesanan",
+                  icon: <XCircle className="w-3.5 h-3.5" aria-hidden="true" />,
+                  tone: "danger" as const,
+                  dividerBefore: true,
+                  onSelect: () => onCancelOrder(order),
+                },
+              ]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  id: "delete",
+                  label: "Hapus Pesanan",
+                  icon: <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                  tone: "danger" as const,
+                  dividerBefore: !canCancel,
+                  onSelect: () => onDeleteOrder(order.id),
+                },
+              ]
+            : []),
+        ];
 
-          {/* WhatsApp Logs Audit Button */}
-          {onOpenWaLogsModal && (order.waSent || (order.waLogsCount && order.waLogsCount > 0)) && (
-            <button
-              type="button"
-              onClick={() => onOpenWaLogsModal(order)}
-              className="p-1.5 rounded-lg text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition cursor-pointer"
-              title="Riwayat Log WhatsApp"
-            >
-              <History className="w-3.5 h-3.5 text-emerald-700" />
-            </button>
-          )}
-
-          {!isSuperAdmin && order.status !== "cancelled" &&
-            (currentUserRole === "tenant_owner" || (order.paymentStatus === "unpaid" && order.status !== "completed")) && (
-              <button type="button" onClick={() => onCancelOrder(order)}
-                className="rounded-lg border border-zinc-200 p-1.5 text-rose-700 hover:bg-rose-50" title="Batalkan Pesanan">
-                <XCircle className="h-4 w-4" />
-              </button>
-            )}
-          {currentUserRole === "tenant_owner" && order.status === "cancelled" &&
-            order.paymentStatus === "unpaid" && !order.replacesOrderId && (
-              <button type="button" onClick={() => onDeleteOrder(order.id)}
-                className="rounded-lg border border-zinc-200 p-1.5 text-rose-700 hover:bg-rose-50" title="Hapus Pesanan">
-                <Trash2 className="h-4 w-4" />
-              </button>
-            )}
-          {currentUserRole === "tenant_owner" && order.paymentStatus === "refunded" && !order.replacementOrderId && (
-            <button type="button" onClick={() => onReplaceOrder(order)}
-              className="min-h-8 rounded-lg border border-zinc-200 px-2 text-xs font-semibold hover:bg-zinc-50">
-              Nota Pengganti
-            </button>
-          )}
-        </div>
-      ),
+        return <RowActionMenu label={`Aksi untuk nota ${order.invoiceNo}`} items={items} />;
+      },
     },
   ], [isSuperAdmin, tenants, currentUserRole, sendingWaId, isWaConnected, onSendDirectWa, getWaLink, onOpenWaLogsModal, onUpdateStatus, onOpenReceiptModal, onOpenEditOrderModal, onCancelOrder, onDeleteOrder, onReplaceOrder]);
 
@@ -534,15 +583,16 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 
   return (
     <div className="space-y-3.5">
-      <PageToolbar
-        title={isSuperAdmin ? "Data Pesanan" : "Pesanan"}
-        badge={
-          <span className="hidden sm:inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-700 tabular-nums">
-            {totalOrdersCount} nota
-          </span>
-        }
-        actions={
-          !isSuperAdmin ? (
+      {!isSuperAdmin && (
+        <PageToolbar
+          sticky="always"
+          className="w-full"
+          badge={
+            <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-700 tabular-nums">
+              {totalOrdersCount} nota
+            </span>
+          }
+          actions={
             <>
               <button
                 type="button"
@@ -567,9 +617,9 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                 <span>Order Baru</span>
               </button>
             </>
-          ) : undefined
-        }
-      />
+          }
+        />
+      )}
 
       <CompactMetricStrip
         items={

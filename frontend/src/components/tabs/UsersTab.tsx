@@ -10,10 +10,12 @@ import {
   ShieldCheck,
   Power,
   Trash2,
+  Eye,
 } from "lucide-react";
 import { User as UserType, Role, Tenant } from "../../types";
 import { checkUserActiveStatus } from "../../utils/subscriptionUtils";
 import { FilterChoiceGroup, FilterPanel } from "../common/FilterPanel";
+import { RowActionMenu, RowActionItem } from "../common/RowActionMenu";
 import { UserDetailModal } from "../modals/UserDetailModal";
 import { ResetPasswordModal } from "../modals/ResetPasswordModal";
 
@@ -271,7 +273,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({
           <table className="w-full min-w-[640px] text-xs">
             <thead>
               <tr className="border-b border-zinc-100 bg-zinc-50/70">
-                <th className="text-left px-4 py-2.5 font-semibold text-zinc-500 w-[260px]">
+                <th className="text-left px-4 py-2.5 font-semibold text-zinc-500 min-w-[180px]">
                   Pengguna
                 </th>
                 <th className="text-left px-3 py-2.5 font-semibold text-zinc-500">Peran</th>
@@ -418,39 +420,43 @@ export const UsersTab: React.FC<UsersTabProps> = ({
 
                       {/* Col: Aksi */}
                       <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setDetailUser(u)}
-                            className="px-2 py-1 text-[11px] font-semibold text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                          >
-                            Detail
-                          </button>
-                          {!isSuperAdmin && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => onToggleStatus(u.id, u.status ?? "active")}
-                                className={`p-1.5 rounded-lg transition cursor-pointer ${
-                                  (u.status ?? "active") === "inactive"
-                                    ? "text-emerald-600 hover:bg-emerald-50"
-                                    : "text-amber-500 hover:bg-amber-50"
-                                }`}
-                                title={(u.status ?? "active") === "inactive" ? "Aktifkan akun" : "Nonaktifkan akun"}
-                              >
-                                <Power className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteUser(u.id)}
-                                className="p-1.5 rounded-lg text-zinc-300 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                title="Hapus akun pengguna"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
+                        <RowActionMenu
+                          label={`Aksi untuk ${u.name}`}
+                          items={[
+                            {
+                              id: "detail",
+                              label: "Lihat Detail",
+                              icon: <Eye className="w-3.5 h-3.5" aria-hidden="true" />,
+                              tone: "primary",
+                              onSelect: () => setDetailUser(u),
+                            },
+                            ...(!isSuperAdmin
+                              ? ([
+                                  {
+                                    id: "toggle-status",
+                                    label:
+                                      (u.status ?? "active") === "inactive"
+                                        ? "Aktifkan Akun"
+                                        : "Nonaktifkan Akun",
+                                    icon: <Power className="w-3.5 h-3.5" aria-hidden="true" />,
+                                    tone:
+                                      (u.status ?? "active") === "inactive"
+                                        ? "success"
+                                        : "warning",
+                                    dividerBefore: true,
+                                    onSelect: () => onToggleStatus(u.id, u.status ?? "active"),
+                                  },
+                                  {
+                                    id: "delete",
+                                    label: "Hapus Akun",
+                                    icon: <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />,
+                                    tone: "danger",
+                                    onSelect: () => onDeleteUser(u.id),
+                                  },
+                                ] as RowActionItem[])
+                              : []),
+                          ]}
+                        />
                       </td>
                     </tr>
                   );

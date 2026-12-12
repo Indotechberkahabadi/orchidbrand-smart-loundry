@@ -14,6 +14,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Eye,
 } from "lucide-react";
 import { paymentStatusLabel } from "../../../utils/paymentStatus";
 import { api } from "../../../utils/api";
@@ -23,6 +24,7 @@ import { useConfirm } from "../../common/ConfirmContext";
 import { RenewSubscriptionModal } from "./RenewSubscriptionModal";
 import { UploadPaymentProofModal } from "./UploadPaymentProofModal";
 import { SubscriptionPaymentPanel } from "./SubscriptionPaymentPanel";
+import { RowActionMenu, RowActionItem } from "../../common/RowActionMenu";
 import { ModalWrapper } from "../../common/ModalWrapper";
 
 interface SubscriptionTabProps {
@@ -530,38 +532,97 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({ tenantId }) =>
                           {["unpaid","rejected"].includes(inv.status) && <div className="text-[10px] mt-1 text-zinc-500">{inv.expiresAt ? `Batas bayar: ${new Date(inv.expiresAt).toLocaleString("id-ID",{timeZone:"Asia/Jakarta"})} WIB` : "Invoice lama: hubungi admin untuk review"}</div>}
                         </td>
                         <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                          {midtransEnabled && <>
-                            {["unpaid", "rejected"].includes(inv.status) && <button type="button" disabled={paymentBusy === inv.id || !inv.expiresAt || Date.parse(inv.expiresAt) <= Date.now()} onClick={() => void checkoutMidtrans(inv)} className="border border-blue-200 bg-blue-50 text-blue-700 rounded-lg px-3 py-2 text-xs mr-2 disabled:opacity-50">Bayar via Midtrans</button>}
-                            <button type="button" disabled={paymentBusy === inv.id} onClick={() => void reconcileMidtrans(inv)} className="border rounded-lg px-3 py-2 text-xs mr-2 disabled:opacity-50">Periksa status</button>
-                          </>}
+                          {(() => {
+                            const items: RowActionItem[] = [];
+                            const isUnpaidOrRejected = inv.status === "unpaid" || inv.status === "rejected";
+                            const canPayMidtrans =
+                              midtransEnabled &&
+                              isUnpaidOrRejected &&
+                              Boolean(inv.expiresAt) &&
+                              Date.parse(inv.expiresAt!) > Date.now();
+                            const canSelectPayment =
+                              isUnpaidOrRejected &&
+                              Boolean(inv.expiresAt) &&
+                              Date.parse(inv.expiresAt!) > Date.now();
 
-                          {inv.status === "unpaid" || inv.status === "rejected" ? (
-                            <button
-                              type="button"
-                              onClick={() => openCheckout(inv)}
-                              disabled={!inv.expiresAt || Date.parse(inv.expiresAt) <= Date.now()}
-                              className="h-8 px-3 rounded-xl bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                            >
-                              <Upload className="w-3.5 h-3.5" />
-                              <span>Pilih pembayaran</span>
-                            </button>
-                          ) : inv.status === "pending_verification" ? (
-                            <button type="button" onClick={() => openCheckout(inv)} className="min-h-9 rounded-lg px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600">
-                              Lihat status
-                            </button>
-                          ) : inv.status === "paid" ? (
-                            inv.activationStatus === "pending_review" ? (
-                              <span className="text-amber-700 font-semibold text-xs">Menunggu review admin</span>
-                            ) : inv.activationStatus === "refunded" ? (
-                              <span className="text-zinc-600 font-semibold text-xs">Dana dikembalikan</span>
-                            ) : (
-                              <span className="text-emerald-700 font-semibold text-xs">Terverifikasi &amp; Aktif</span>
-                            )
-                          ) : inv.status === "cancelled" ? (
-                            <span className="text-zinc-500 font-semibold text-xs">Dibatalkan</span>
-                          ) : (
-                            <span className="text-zinc-600 font-semibold text-xs">Hubungi admin jika sudah membayar</span>
-                          )}
+                            if (canPayMidtrans) {
+                              items.push({
+                                id: "midtrans",
+                                label: "Bayar via Midtrans",
+                                icon: <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />,
+                                tone: "primary",
+                                disabled: paymentBusy === inv.id,
+                                onSelect: () => {
+                                  void checkoutMidtrans(inv);
+                                },
+                              });
+                            }
+
+                            if (canSelectPayment) {
+                              items.push({
+                                id: "choose-payment",
+                                label: "Pilih Pembayaran",
+                                icon: <Upload className="w-3.5 h-3.5" aria-hidden="true" />,
+                                tone: "primary",
+                                onSelect: () => openCheckout(inv),
+                              });
+                            } else if (inv.status === "pending_verification") {
+                              items.push({
+                                id: "view-status",
+                                label: "Lihat Status",
+                                icon: <Eye className="w-3.5 h-3.5" aria-hidden="true" />,
+                                tone: "primary",
+                                onSelect: () => openCheckout(inv),
+                              });
+                            }
+
+                            if (midtransEnabled) {
+                              items.push({
+                                id: "reconcile",
+                                label: "Periksa Status Gateway",
+                                icon: <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />,
+                                disabled: paymentBusy === inv.id,
+                                onSelect: () => {
+                                  void reconcileMidtrans(inv);
+                                },
+                              });
+                            }
+
+                            const fallback =
+                              inv.status === "paid" ? (
+                                inv.activationStatus === "pending_review" ? (
+                                  <span className="text-amber-700 font-semibold text-xs">
+                                    Menunggu review admin
+                                  </span>
+                                ) : inv.activationStatus === "refunded" ? (
+                                  <span className="text-zinc-600 font-semibold text-xs">
+                                    Dana dikembalikan
+                                  </span>
+                                ) : (
+                                  <span className="text-emerald-700 font-semibold text-xs">
+                                    Terverifikasi &amp; Aktif
+                                  </span>
+                                )
+                              ) : inv.status === "cancelled" ? (
+                                <span className="text-zinc-500 font-semibold text-xs">
+                                  Dibatalkan
+                                </span>
+                              ) : (
+                                <span className="text-zinc-600 font-semibold text-xs">
+                                  {isUnpaidOrRejected
+                                    ? "Batas bayar lewat"
+                                    : "Hubungi admin jika sudah membayar"}
+                                </span>
+                              );
+
+                            return (
+                              <RowActionMenu
+                                label={`Aksi untuk invoice #${inv.invoiceNo}`}
+                                items={items}
+                                emptyFallback={fallback}
+                              />
+                            );
+                          })()}
                         </td>
                       </tr>
                     ))

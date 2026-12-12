@@ -20,11 +20,17 @@ import {
 import WhatsAppIcon from "../common/WhatsAppIcon";
 import { ModalWrapper } from "../common/ModalWrapper";
 import { Customer, Order, Role, Tenant } from "../../types";
-import { DataTable, DataTableColumn, ActiveFilterChip } from "../common/DataTable";
+import { DataTable, DataTableColumn } from "../common/DataTable";
+import { RowActionMenu, RowActionItem } from "../common/RowActionMenu";
 import { CompactMetricStrip, PageToolbar } from "../common/PageToolbar";
 import { filterByDatePreset } from "../common/ShadcnDataTable";
 import { EmptyStateWalkthrough } from "../common/EmptyStateWalkthrough";
-import { CUSTOMER_MONTHS, CustomerFilterPanel, defaultCustomerFilters } from "./CustomerFilterPanel";
+import {
+  CUSTOMER_MONTHS,
+  CustomerFilterFields,
+  countActiveCustomerFilters,
+  defaultCustomerFilters,
+} from "./CustomerFilterPanel";
 import type { CustomerSegment } from "./CustomerFilterPanel";
 
 interface CustomersTabProps {
@@ -330,13 +336,12 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
     {
       id: "customer",
       header: "Pelanggan",
-      pin: "left",
       enableHiding: false,
       accessorFn: (cust) => cust.name,
       exportValue: (cust) => cust.name,
       cell: (cust) => {
         return (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <div className="relative shrink-0">
               <div
                 className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs font-extrabold shadow-xs ${
@@ -549,113 +554,54 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
       header: "Aksi",
       align: "right",
       pin: "right",
+      className: "w-12",
       enableHiding: false,
       enableSorting: false,
       excludeFromExport: true,
       accessorFn: (cust) => cust.id,
-      cell: (cust) => (
-        <div
-          className="flex items-center justify-end gap-1.5"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Detail Riwayat Pesanan Modal */}
-          <button
-            onClick={() => {
+      cell: (cust) => {
+        const items: RowActionItem[] = [
+          {
+            id: "detail",
+            label: "Lihat Riwayat & Detail",
+            icon: <Eye className="w-3.5 h-3.5" aria-hidden="true" />,
+            tone: "primary",
+            onSelect: () => {
               setSelectedCustomerForDetail(cust);
               setDetailOrderPage(1);
-            }}
-            className="p-1.5 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-blue-900 transition shadow-2xs cursor-pointer"
-            title="Lihat Riwayat & Analisis Pelanggan"
-          >
-            <Eye className="w-3.5 h-3.5" />
-          </button>
+            },
+          },
+          ...(!isSuperAdmin
+            ? [
+                {
+                  id: "order",
+                  label: "Buat Order Baru",
+                  icon: <Plus className="w-3.5 h-3.5" aria-hidden="true" />,
+                  tone: "success" as const,
+                  onSelect: () => onSelectCustomerForOrder(cust.id),
+                },
+              ]
+            : []),
+          {
+            id: "edit",
+            label: "Edit Data Pelanggan",
+            icon: <Pencil className="w-3.5 h-3.5" aria-hidden="true" />,
+            onSelect: () => onEditCustomer(cust),
+          },
+          {
+            id: "delete",
+            label: "Hapus Pelanggan",
+            icon: <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />,
+            tone: "danger",
+            dividerBefore: true,
+            onSelect: () => onDeleteCustomer(cust.id),
+          },
+        ];
 
-          {/* Quick Create Order */}
-          {!isSuperAdmin && (
-            <button
-              onClick={() => onSelectCustomerForOrder(cust.id)}
-              className="p-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition shadow-2xs cursor-pointer"
-              title="Buat Order Baru untuk Pelanggan Ini"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {/* Edit Data */}
-          <button
-            onClick={() => onEditCustomer(cust)}
-            className="p-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-600 transition shadow-2xs cursor-pointer"
-            title="Edit Data Pelanggan"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Delete Customer */}
-          <button
-            onClick={() => onDeleteCustomer(cust.id)}
-            className="p-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-rose-50 text-zinc-400 hover:text-rose-600 transition shadow-2xs cursor-pointer"
-            title="Hapus Data Pelanggan"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ),
+        return <RowActionMenu label={`Aksi untuk ${cust.name}`} items={items} />;
+      },
     },
   ], [showTenantFilters, period, canSeeCustomerTotals, isSuperAdmin, onSelectCustomerForOrder, onEditCustomer, onDeleteCustomer]);
-
-  const defaults = useMemo(() => defaultCustomerFilters(), []);
-  const customerFilterChips = useMemo<ActiveFilterChip[]>(() => {
-    const chips: ActiveFilterChip[] = [];
-    if (
-      filters.period !== defaults.period ||
-      (filters.period === "custom_months" && (filters.months.length > 0 || filters.year !== defaults.year))
-    ) {
-      chips.push({
-        id: "cust-period",
-        label: `Periode · ${activePeriodLabel}`,
-        onRemove: () =>
-          setFilters((prev) => ({
-            ...prev,
-            period: defaults.period,
-            months: [],
-            year: defaults.year,
-          })),
-      });
-    }
-    const segmentLabels: Record<CustomerSegment, string> = {
-      active_period: "Aktif periode ini",
-      new_customer: "Pelanggan baru",
-      passive: "Perlu follow-up",
-      top_order: "Teraktif",
-      top_spender: "Belanja terbanyak",
-    };
-    filters.segments.forEach((seg) => {
-      chips.push({
-        id: `cust-seg-${seg}`,
-        label: `Segmen · ${segmentLabels[seg] || seg}`,
-        onRemove: () =>
-          setFilters((prev) => ({
-            ...prev,
-            segments: prev.segments.filter((s) => s !== seg),
-          })),
-      });
-    });
-    if (showTenantFilters) {
-      filters.tenantIds.forEach((tid) => {
-        const outletName = tenants.find((t) => t.id === tid)?.outletName || tid;
-        chips.push({
-          id: `cust-tenant-${tid}`,
-          label: `Cabang · ${outletName}`,
-          onRemove: () =>
-            setFilters((prev) => ({
-              ...prev,
-              tenantIds: prev.tenantIds.filter((id) => id !== tid),
-            })),
-        });
-      });
-    }
-    return chips;
-  }, [filters, defaults, activePeriodLabel, showTenantFilters, tenants]);
 
   const activePct =
     metrics.totalCount > 0 ? Math.round((metrics.activeCount / metrics.totalCount) * 100) : 0;
@@ -736,18 +682,21 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
           `${cust.name} ${cust.phone} ${cust.address || ""} ${cust.notes || ""}`
         }
         paginationResetKey={JSON.stringify(filters)}
-        activeFilterChips={customerFilterChips}
         exportFilename="pelanggan-cleanique.csv"
-        extraFilters={
-          <CustomerFilterPanel
-            filters={filters}
-            onChange={setFilters}
-            availableYears={availableYears}
-            tenants={tenants}
-            showTenants={showTenantFilters}
-            canSeeCustomerTotals={canSeeCustomerTotals}
-          />
-        }
+        extraFilterPanel={{
+          content: (
+            <CustomerFilterFields
+              filters={filters}
+              onChange={setFilters}
+              availableYears={availableYears}
+              tenants={tenants}
+              showTenants={showTenantFilters}
+              canSeeCustomerTotals={canSeeCustomerTotals}
+            />
+          ),
+          activeCount: countActiveCustomerFilters(filters, showTenantFilters),
+          onReset: () => setFilters(defaultCustomerFilters()),
+        }}
         emptyMessage="Tidak ada pelanggan yang sesuai dengan filter atau kata kunci pencarian."
         emptyContent={
           customers.length === 0 ? (

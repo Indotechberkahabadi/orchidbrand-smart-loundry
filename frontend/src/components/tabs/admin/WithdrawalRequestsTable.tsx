@@ -11,6 +11,7 @@ import {
 import { MarketingWithdrawal } from "../../../types";
 import { ProcessWithdrawalModal } from "./ProcessWithdrawalModal";
 import { FilterChoiceGroup, FilterPanel } from "../../common/FilterPanel";
+import { RowActionMenu } from "../../common/RowActionMenu";
 
 interface WithdrawalRequestsTableProps {
   withdrawals: MarketingWithdrawal[];
@@ -225,17 +226,25 @@ export const WithdrawalRequestsTable: React.FC<WithdrawalRequestsTableProps> = (
                       {/* Aksi Superadmin */}
                       {isSuperadmin && (
                         <td className="py-3.5 px-4 text-right">
-                          {w.status === "pending" ? (
-                            <button
-                              onClick={() => setSelectedWithdrawal(w)}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px] flex items-center gap-1.5 shadow-xs transition cursor-pointer ml-auto"
-                            >
-                              <CreditCard className="w-3.5 h-3.5" />
-                              Proses Transfer
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-slate-400 italic">Selesai</span>
-                          )}
+                          <RowActionMenu
+                            label={`Aksi penarikan ${w.marketingName || "Marketing"}`}
+                            items={
+                              w.status === "pending"
+                                ? [
+                                    {
+                                      id: "process",
+                                      label: "Proses Transfer",
+                                      icon: <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />,
+                                      tone: "success",
+                                      onSelect: () => setSelectedWithdrawal(w),
+                                    },
+                                  ]
+                                : []
+                            }
+                            emptyFallback={
+                              <span className="text-[11px] text-slate-400 italic">Selesai</span>
+                            }
+                          />
                         </td>
                       )}
                     </tr>
